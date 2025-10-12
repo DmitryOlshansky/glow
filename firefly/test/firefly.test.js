@@ -1,6 +1,5 @@
-import * as ff from '../src/firefly.js'
+import { cluster } from '../src/firefly.js'
 import * as fs from 'node:fs'
-import { v4 } from 'uuid'
 import { assert } from 'chai'
 import { decode } from 'node:punycode'
 import { Stream } from '../src/stream.js'
@@ -18,11 +17,13 @@ const TestTimer = {
 }
 
 describe("firefly cluster", () => {
-    const node1 = new ff.Node(ff.genId(), TestTimer)
-    const node2 = new ff.Node(ff.genId(), TestTimer)
-    const kv1 = new ff.InMemoryKV(ff.genId(), node1)
-    const kv2 = new ff.InMemoryKV(ff.genId(), node2)
-    const fs1 = new ff.LocalFS(ff.genId(), node1)
+    const protocolDefinition = fs.readFileSync("./src/core.firefly").toString()
+    const ff = cluster(protocolDefinition)
+    const node1 = new ff.Node(ff.genId(), TestTimer, "node1")
+    const node2 = new ff.Node(ff.genId(), TestTimer, "node2")
+    const kv1 = new ff.InMemoryKV(ff.genId(), node1, "kv1")
+    const kv2 = new ff.InMemoryKV(ff.genId(), node2, "kv2")
+    
     node1.addResource(kv1)
     node1.addResource(fs1)
     node2.addResource(kv2)

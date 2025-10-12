@@ -1,4 +1,5 @@
 import * as serde from "./serde.js"
+import { stringify } from "uuid"
 
 export class TypeSystem {
     constructor() {
@@ -61,6 +62,20 @@ export const Byte = new Primitive(serde.Byte)
 export const Int = new Primitive(serde.Base128)
 
 export const String = new Primitive(serde.String)
+
+const b16 = serde.ByteArray(16)
+
+export const Id = new Primitive(
+    new serde.Serializer((v, s) => {
+        b16.ser(v, s)
+    }, s => {
+        const v = b16.deser(s)
+        v.toString = function() {
+            return stringify(this)
+        }
+        return v
+    })
+)
 
 export class Generic extends Type {
     constructor(instantiate) {
@@ -249,5 +264,6 @@ export function FireFly(){
     ts.register("String", String)
     ts.register("Array", GenericArray)
     ts.register("Stream", GenericStream)
+    ts.register("Id", Id)
     return ts
 }

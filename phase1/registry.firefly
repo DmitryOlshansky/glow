@@ -1,0 +1,113 @@
+// Version 4. Struct fields have positional wire order. Method IDs are permanent.
+type Signature = Array[byte, 64]
+type Digest = Array[byte, 32]
+type CallId = Array[byte, 24]
+type Blob = Array[byte]
+
+type Claim = struct {
+  owner: String
+  prefix: String
+  generation: uint
+}
+
+type SignedClaim = struct {
+  claim: Claim
+  signature: Signature
+}
+
+type OriginRevision = struct {
+  owner: String
+  revision: uint
+}
+
+type Route = struct {
+  owner: String
+  revision: uint
+  path: Array[String]
+}
+
+type Resource = struct {
+  owner: String
+  id: uint
+  address: String
+  type: String
+  tags: Array[String]
+  lifecycle: String
+  deleted: bool
+  revision: uint
+}
+
+type Event = struct {
+  revision: uint
+  kind: String
+  resource: Array[Resource]
+  prefix: String
+}
+
+type Request = struct {
+  destination: String
+  id: CallId
+  ttl: uint
+  method: uint
+  args: Blob
+}
+
+// Canonical signature input for owner-authored registry results.
+type RegistryProof = struct {
+  owner: String
+  id: CallId
+  method: uint
+  result: Blob
+}
+
+type Page = struct {
+  snapshot: bool
+  events: Array[Event]
+  reached: uint
+  more: bool
+}
+
+type Chunk = struct {
+  checkpoint: String
+  revision: uint
+  offset: uint
+  total: uint
+  digest: Digest
+  data: Blob
+}
+
+proto Peer {
+  msg hello(version: uint, claim: SignedClaim, proof: Signature) @1
+  msg reject(reason: String, detail: String) @2
+  msg heartbeat(claims: Array[SignedClaim], vector: Array[OriginRevision], routes: Array[Route]) @3
+  msg request(packet: Request) @4
+  msg response(id: CallId, result: Blob) @5
+  msg error(id: CallId, reason: String) @6
+}
+
+type SignedPage = struct {
+  value: Page
+  signature: Signature
+}
+
+type SignedChunk = struct {
+  value: Chunk
+  signature: Signature
+}
+
+proto Registry {
+  def changes(after: uint): SignedPage @1
+  def snapshot(checkpoint: String, offset: uint): SignedChunk @2
+}
+
+type Snapshot = struct {
+  owner: String
+  revision: uint
+  resources: Array[Resource]
+}
+
+type Proof = struct {
+  version: uint
+  binding: Digest
+  claim: SignedClaim
+}

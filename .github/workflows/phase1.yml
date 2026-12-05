@@ -1,0 +1,19 @@
+name: Phase 1 registry
+on:
+  push:
+    paths: ['phase1/**', '.github/workflows/phase1.yml']
+  pull_request:
+    paths: ['phase1/**', '.github/workflows/phase1.yml']
+permissions:
+  contents: read
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm test
+        working-directory: phase1

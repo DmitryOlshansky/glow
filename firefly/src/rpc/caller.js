@@ -20,17 +20,21 @@ const allocate = invocationIds()
 const unknown = reason => new RpcError(Code.OutcomeUnknown, reason + ', outcome unknown')
 
 export function createCaller({schema, local, send, maxBytes = 65507, capacity = 256,
-    notifications = new Set(), codec = {}, nextId = allocate, now = () => performance.now()}) {
+    notifications = new Set(), codec = {}, streams, nextId = allocate, now = () => performance.now()}) {
     const from = endpoint(local)
     validateLimits(maxBytes, capacity)
     const pending = new Map()
 
-    function request(id, call, args, mode) {
-        if (!transferable(schema, call)) throw new RpcError(Code.UnsupportedType)
+    function request(id, call, args, mode, peer) {
+        const live = !transferable(schema, call)
+        if (live && (!id || !streams || streams.closed || streams.peer !== peer))
+            throw new RpcError(Code.UnsupportedType)
+        const batch = live && streams.outgoing()
         if (mode !== 'compact' && mode !== 'extended') throw Error('Invalid dispatch mode')
         const kind = mode === 'compact' ? Kind.CALL : Kind.CALL_EXTENDED
-        const packet = concat(header(kind, id), call[mode], encodeArguments(schema, call, args, codec))
+        const packet = concat(header(kind, id), call[mode], encodeArguments(schema, call, args, {...codec, encodeEndpoint:batch?.encodeEndpoint}))
         if (packet.length > maxBytes) throw RangeError('Request too large')
+        if (batch) batch.commit()
         return packet
     }
 
@@ -49,14 +53,17 @@ export function createCaller({schema, local, send, maxBytes = 65507, capacity = 
         const to = endpoint(destination)
         const id = nextId()
         if (!id || pending.has(id)) throw Error('Invalid or occupied invocation ID')
-        const bytes = request(id, call, args, mode)
+        const bytes = request(id, call, args, mode, peer)
         const start = now()
         const deadline = start + timeout
 
         return new Promise((resolve, reject) => {
             let timer, retryTimer, backoff = 250
             function finish(error, value) {
-                if (!pending.delete(id)) return
+                const entry = pending.get(id)
+                if (!entry || entry.finish !== finish) return
+                pending.delete(id)
+                if (error) entry.batch?.abort()
                 clearTimeout(timer)
                 clearTimeout(retryTimer)
                 signal?.removeEventListener('abort', abort)
@@ -70,7 +77,7 @@ export function createCaller({schema, local, send, maxBytes = 65507, capacity = 
                 } catch { /* Best effort only */ }
             }
             function attempt() {
-                if (!pending.has(id) || now() >= deadline || now() - start > 30000) return
+                if (!pending.has(id) || pending.get(id).batch || now() >= deadline || now() - start > 30000) return
                 // Each transmission owns its bytes. The retry evidence stays private.
                 const failure = () => { if (!retry) finish(unknown('Send failed')) }
                 try {
@@ -93,14 +100,19 @@ export function createCaller({schema, local, send, maxBytes = 65507, capacity = 
         const packet = incoming(datagram, from, maxBytes)
         if (!packet || (packet.kind !== Kind.RETURN && packet.kind !== Kind.ERROR)) return
         const entry = pending.get(packet.id)
-        if (!entry || !same(datagram.from, entry.to) || entry.peer !== datagram.principal) return
+        if (!entry || entry.batch || !same(datagram.from, entry.to) || entry.peer !== datagram.principal) return
         if (now() >= entry.deadline) return entry.finish(unknown('Timed out'))
         if (packet.kind === Kind.ERROR) return entry.finish(new RpcError(packet.code))
+        const batch = schema.satisfies(entry.result, 'NoEndpoints') ? null : streams.incoming()
         let value
         try {
-            value = decode(schema, entry.result, packet.body, {...codec, bounded: true})
+            value = decode(schema, entry.result, packet.body,
+                {...codec, bounded: true, decodeEndpoint:batch?.decodeEndpoint})
         } catch { return }
-        entry.finish(null, value)
+        if (!batch) return entry.finish(null, value)
+        entry.batch = batch
+        return batch.commit().then(() => entry.finish(null, value),
+            () => entry.finish(unknown('Result stream attachment failed')))
     }
     return {invoke, notify, receive, get pending() { return pending.size }}
 }

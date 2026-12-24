@@ -167,6 +167,9 @@ export function encode(schema, type, value, options = {}) {
                 }
                 return join(parts)
             }
+            case 'Reader': case 'Writer':
+                if (!options.encodeEndpoint) throw Error('Missing stream binding')
+                return frame(options.encodeEndpoint(t, v))
             default: throw Error('Unsupported binding for ' + name)
         }
     }
@@ -273,6 +276,9 @@ export function decode(schema, type, bytes, options = {}) {
                 }
                 return result
             }
+            case 'Reader': case 'Writer':
+                if (!options.decodeEndpoint) throw Error('Missing stream binding')
+                return options.decodeEndpoint(t, input.frame().bytes)
             default: throw Error('Unsupported binding for ' + name)
         }
     }

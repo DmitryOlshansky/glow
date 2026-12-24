@@ -12,7 +12,7 @@ function dispatchFailure(error) {
 }
 
 export async function createProvider({schema, local, resources, send, invoke, authorize, disclose,
-    supports = () => true, notifications = new Set(), codec = {}, maxBytes = 65507,
+    supports = () => true, notifications = new Set(), codec = {}, streams, maxBytes = 65507,
     capacity = 256, retention = 60000, now = () => performance.now()}) {
     const to = endpoint(local)
     validateLimits(maxBytes, capacity)
@@ -32,27 +32,46 @@ export async function createProvider({schema, local, resources, send, invoke, au
         } catch (error) { return failure(dispatchFailure(error)) }
         const {call} = request
         if (!id && !notificationAllowed(call, notifications)) return
-        if (!transferable(schema, call) || !await supports(call, context))
+        const live = !transferable(schema, call)
+        if (live && (!id || !streams || streams.closed || streams.peer !== context.principal))
             return failure(Code.UnsupportedType)
+        if (!await supports(call, context)) return failure(Code.UnsupportedType)
+        const incoming = live && streams.incoming()
         let args
         try {
-            args = decodeArguments(schema, call, request.arguments, codec)
+            args = decodeArguments(schema, call, request.arguments,
+                {...codec, decodeEndpoint:incoming?.decodeEndpoint})
         } catch { return failure(Code.InvalidArguments) }
         if (!await authorize(call, args, context)) return failure(Code.AccessDenied)
         if (context.signal.aborted) return failure(Code.Cancelled)
+        if (incoming) {
+            context.signal.addEventListener('abort', incoming.abort, {once:true})
+            try {
+                await incoming.commit()
+            } catch {
+                return failure(context.signal.aborted ? Code.Cancelled : Code.InvalidArguments)
+            } finally {
+                context.signal.removeEventListener('abort', incoming.abort)
+            }
+            if (context.signal.aborted) return failure(Code.Cancelled)
+        }
 
         let result
         try {
             result = await invoke(call, args, context)
         } catch (error) {
+            if (incoming) incoming.abort()
             // Once execution starts, only the operation can establish that
             // cancellation prevented the effect.
             if (error instanceof RpcError && error.code === Code.Cancelled) return failure(Code.Cancelled)
             return failure(Code.OutcomeUnknown)
         }
         if (!id) return
-        const data = encode(schema, call.result, result, {...codec, bounded: true})
+        const outgoing = live && streams.outgoing()
+        const data = encode(schema, call.result, result,
+            {...codec, bounded: true, encodeEndpoint:outgoing?.encodeEndpoint})
         if (data.length + 8 > maxBytes) return failure(Code.ResponseTooLarge)
+        if (outgoing) outgoing.commit()
         return concat(header(Kind.RETURN, id), data)
     }
 

@@ -7,6 +7,7 @@
 <script type="module">
 import {compile, hex, dispatchTable, encodeArguments, decodeArguments} from './src/idl/index.js'
 import {createCaller, createProvider, invocationIds, encodeDatagram, decodeDatagram} from './src/rpc/index.js'
+import {createSession} from './src/streams/index.js'
 import {concat} from './src/idl/wire.js'
 
 const result = document.querySelector('#result')
@@ -30,24 +31,42 @@ try {
         const packet = encodeDatagram(datagram)
         packets.push(packet)
         // Both peers are local and entirely controlled by this test.
-        return target.receive({...decodeDatagram(packet), verified: true})
+        return target.receive({...decodeDatagram(packet), verified: true,
+            principal: target === caller ? 'server' : 'client'})
     }
+    const a = createSession({schema: client, peer: 'server', send: bytes => b.receive(bytes)})
+    const b = createSession({schema: provider, peer: 'client', send: bytes => a.receive(bytes)})
     const caller = createCaller({
-        schema: client, local, nextId: invocationIds(42n),
+        schema: client, local, streams: a, nextId: invocationIds(42n),
         send: datagram => loopback(service, datagram)
     })
-    let stored
+    let stored, producer
     const service = await createProvider({
-        schema: provider, local: remote, resources: ['Log[u64]'],
-        authorize: op => op.method.name === 'Append', disclose: () => true,
-        invoke: (op, args) => { stored = args.value },
+        schema: provider, local: remote, streams: b, resources: ['Log[u64]'],
+        authorize: op => ['Append', 'Follow'].includes(op.method.name), disclose: () => true,
+        invoke(op, args) {
+            if (op.method.name === 'Append') {
+                stored = args.value
+                return
+            }
+            const {local: writer, transfer} = b.offer('Reader[u64]')
+            producer = writer.write(stored).then(() => writer.close())
+            return transfer
+        },
         send: datagram => loopback(caller, datagram)
     })
     const append = await client.call('Log[u64]', 'Append')
-    await caller.invoke(remote, append, {value: 300n}, {mode: 'compact', timeout: 2000})
+    await caller.invoke(remote, append, {value: 300n}, {mode: 'compact', peer: 'server', timeout: 2000})
     if (stored !== 300n || packets[0].length !== 72 || hex(packets[0].slice(46,48)) !== 'c78b' ||
         hex(packets[1].slice(48)) !== '2a00000000000020') throw Error('RPC round trip failed')
     result.textContent += '\nPASS   Log[u64].Append(300) over IPv6/UDP loopback\n' + hex(packets[0])
+    const follow = await client.call('Log[u64]', 'Follow')
+    const reader = await caller.invoke(remote, follow, {offset: 0n}, {peer: 'server', timeout: 2000})
+    const values = []
+    for await (const item of reader) values.push(item)
+    await producer
+    if (values.length !== 1 || values[0] !== 300n || a.size || b.size) throw Error('Stream test failed')
+    result.textContent += '\nPASS   Log[u64].Follow(0) delivered 300 and completed'
 } catch (error) {
     result.textContent = 'FAIL   ' + error.message
     throw error

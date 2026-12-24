@@ -23,6 +23,7 @@
   "homepage": "https://github.com/DmitryOlshansky/glow#readme",
   "exports": {
     "./idl": "./src/idl/index.js",
-    "./rpc": "./src/rpc/index.js"
+    "./rpc": "./src/rpc/index.js",
+    "./streams": "./src/streams/index.js"
   }
 }

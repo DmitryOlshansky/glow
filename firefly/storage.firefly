@@ -1,0 +1,22 @@
+module glow.storage
+
+@id(0x00112233445566778899aabbccddeeff)
+resource Log[T: Storable] {
+    @id(0xfedcba98765432100123456789abcdef)
+    Append(@1 value: T)
+
+    @id(0x21212121212121212121212121212121)
+    First() -> u64
+
+    @id(0x22222222222222222222222222222222)
+    Follow(@1 offset: u64) -> Reader[T]
+}
+
+@id(0x102132435465768798a9bacbdcedfe0f)
+resource LogFactory {
+    @id(0xffeeddccbbaa99887766554433221100)
+    Create[T: Storable](@1 name: String) -> Log[T]
+
+    @id(0x23232323232323232323232323232323)
+    Open[T: Storable](@1 name: String) -> Optional[Log[T]]
+}

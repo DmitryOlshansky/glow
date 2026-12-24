@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Firefly IDL and RPC smoke test</title>
+<h1>Firefly IDL and RPC smoke test</h1>
+<pre id="result">Loading storage.firefly…</pre>
+<script type="module">
+import {compile, hex, dispatchTable, encodeArguments, decodeArguments} from './src/idl/index.js'
+import {createCaller, createProvider, invocationIds, encodeDatagram, decodeDatagram} from './src/rpc/index.js'
+import {concat} from './src/idl/wire.js'
+
+const result = document.querySelector('#result')
+try {
+    const source = await (await fetch('./storage.firefly')).text()
+    const client = compile(source)
+    const provider = compile(source)
+    const resolve = await dispatchTable(provider, ['LogFactory'])
+    const call = await client.call('LogFactory', 'Create', ['u64'])
+    const bytes = concat(call.compact, encodeArguments(client, call, {name: 'events'}))
+    const received = resolve(bytes)
+    const {name} = decodeArguments(provider, received.call, received.arguments)
+    if (hex(bytes) !== 'd08897586a69604209066576656e7473' || name !== 'events')
+        throw Error('Call does not match the binary draft')
+    result.textContent = 'PASS   LogFactory.Create[u64]("events")\n' + hex(bytes)
+
+    const local = {address: '2001:db8::1', port: 40000}
+    const remote = {address: '2001:db8::2', port: 5050}
+    const packets = []
+    function loopback(target, datagram) {
+        const packet = encodeDatagram(datagram)
+        packets.push(packet)
+        // Both peers are local and entirely controlled by this test.
+        return target.receive({...decodeDatagram(packet), verified: true})
+    }
+    const caller = createCaller({
+        schema: client, local, nextId: invocationIds(42n),
+        send: datagram => loopback(service, datagram)
+    })
+    let stored
+    const service = await createProvider({
+        schema: provider, local: remote, resources: ['Log[u64]'],
+        authorize: op => op.method.name === 'Append', disclose: () => true,
+        invoke: (op, args) => { stored = args.value },
+        send: datagram => loopback(caller, datagram)
+    })
+    const append = await client.call('Log[u64]', 'Append')
+    await caller.invoke(remote, append, {value: 300n}, {mode: 'compact', timeout: 2000})
+    if (stored !== 300n || packets[0].length !== 72 || hex(packets[0].slice(46,48)) !== 'c78b' ||
+        hex(packets[1].slice(48)) !== '2a00000000000020') throw Error('RPC round trip failed')
+    result.textContent += '\nPASS   Log[u64].Append(300) over IPv6/UDP loopback\n' + hex(packets[0])
+} catch (error) {
+    result.textContent = 'FAIL   ' + error.message
+    throw error
+}
+</script>
+</html>

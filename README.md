@@ -1,5 +1,7 @@
 # Glow
 
+[Firefly IDL and RPC](firefly/) · [Phase 1 registry node](phase1/) · [Archived JavaScript prototypes](archive/javascript/)
+
 ## A meta-OS for the personal computing
 
 The basic idea of Glow is to merge all of user's devices into a single relay network
@@ -60,8 +62,8 @@ With the lofty goals set and the general outline done it's time to get to it. An
 Why not transcompilation? One of potential candidates for the language to use was Kotlin and the archive folder contains some code from that initial attempt. One language to run on JVM, Web and iOS / Android. But it proved to be difficult for me, you need to know not only the target platform (e.g. JS APIs) but also the way to bind to them in Kotlin MP. This with Web RTC being quite complex to use and trying to figure out how to call it from Kotlin is two problems at a time, where one is enough. Even having an example in JS on how to do it I couldn't - I needed to figure out the right interop. Transcompilation clouds the vision, save for perhaps TypeScript, it creates an impedance mismatch between the source and the target languages, and interop is a constant pain.
 
 With that the first iteration has 3 components:
-* daemon - Node.js Node
-* webapp - webpack JS WebApp Node 
+* [daemon](archive/javascript/daemon) - Node.js Node
+* [webapp](archive/javascript/webapp) - webpack JS WebApp Node
 * signaling - Node.js signaling server, used for WebRTC peer discovery
 
 Also should probably include an ICE server, the one used by peers to bypass the NAT and figure a way for direct connection. For the moment - Google's STUN server should do the trick.

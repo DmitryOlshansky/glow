@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Firefly protocol implementation",
   "scripts": {
-    "test": "mocha"
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
@@ -21,11 +21,8 @@
     "url": "https://github.com/DmitryOlshansky/glow/issues"
   },
   "homepage": "https://github.com/DmitryOlshansky/glow#readme",
-  "devDependencies": {
-    "chai": "^5.1.2",
-    "mocha": "^11.1.0"
-  },
-  "dependencies": {
-    "uuid": "^11.0.5"
+  "exports": {
+    "./idl": "./src/idl/index.js",
+    "./rpc": "./src/rpc/index.js"
   }
 }

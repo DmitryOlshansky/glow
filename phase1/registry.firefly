@@ -1,4 +1,4 @@
-// Version 4. Struct fields have positional wire order. Method IDs are permanent.
+// Version 5. Struct fields have positional wire order. Method IDs are permanent.
 type Signature = Array[byte, 64]
 type Digest = Array[byte, 32]
 type CallId = Array[byte, 24]
@@ -83,6 +83,7 @@ proto Peer {
   msg request(packet: Request) @4
   msg response(id: CallId, result: Blob) @5
   msg error(id: CallId, reason: String) @6
+  msg packet(ipv6: Blob) @7
 }
 
 type SignedPage = struct {

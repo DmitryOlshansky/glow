@@ -94,8 +94,8 @@ test('a signed hello is bound to its TLS session and allowed identity',async()=>
   const encoded=Uint8Array.from([...envelope.body,...claim.signature])
   assert.deepEqual(wire.encode('SignedClaim',claim),encoded)
   assert.deepEqual(wire.decode('SignedClaim',encoded).claim,payload)
-  const binding=randomBytes(32), proof=signed('Proof',{version:4,binding,claim}).signature
-  const hello={version:4,claim,proof}
+  const binding=randomBytes(32), proof=signed('Proof',{version:5,binding,claim}).signature
+  const hello={version:5,claim,proof}
   assert.equal(verifyHello(hello,binding,'peer',[owner]).owner,owner)
   assert.throws(()=>verifyHello(hello,randomBytes(32),'peer',[owner]),/invalid_signature/)
   assert.throws(()=>verifyHello(hello,binding,'peer',[]),/unauthorized/)

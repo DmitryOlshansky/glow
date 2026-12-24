@@ -14,6 +14,7 @@ export class Store implements RegistryStore {
       this.db.exec(`CREATE TABLE IF NOT EXISTS node(singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT, secret TEXT, prefix TEXT, generation INTEGER, next INTEGER, rev INTEGER);
       CREATE TABLE IF NOT EXISTS resources(owner TEXT,id INTEGER,row TEXT,PRIMARY KEY(owner,id));
       CREATE TABLE IF NOT EXISTS events(rev INTEGER PRIMARY KEY,event TEXT);
+      CREATE TABLE IF NOT EXISTS external(id INTEGER PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS vector(owner TEXT PRIMARY KEY,rev INTEGER);
       CREATE TABLE IF NOT EXISTS claims(owner TEXT PRIMARY KEY,claim TEXT);
       PRAGMA user_version=1;`)
@@ -38,6 +39,10 @@ export class Store implements RegistryStore {
       const {owner,rev}=this.state()
       return {owner,revision:rev,resources:this.records(owner)}
     })
+  }
+  externalAddresses(): string[] {
+    return this.db.prepare('SELECT row FROM resources JOIN external USING(id) WHERE owner=?').all(this.state().owner)
+      .map(r=>JSON.parse(String(r.row)).address)
   }
   eventCount() { return Number(this.db.prepare('SELECT count(*) AS n FROM events').get()!.n) }
   events(after: number, limit: number) { return this.db.prepare('SELECT event FROM events WHERE rev>? ORDER BY rev LIMIT ?').all(after,limit).map(r=>JSON.parse(String(r.event))) }
@@ -66,7 +71,11 @@ export class Store implements RegistryStore {
         event = {kind:'readdress',prefix:net,resource:[],revision}; result = {prefix:net,revision}
       } else {
         let previous: any = {}
-        if (action === 'create') { id = s.next; this.db.exec('UPDATE node SET next=next+1') }
+        if (action === 'create' || action === 'registerExternal') {
+          id = s.next
+          this.db.exec('UPDATE node SET next=next+1')
+          if (action === 'registerExternal') this.db.prepare('INSERT INTO external VALUES(?)').run(id)
+        }
         else {
           const saved = this.db.prepare('SELECT row FROM resources WHERE owner=? AND id=?').get(s.owner,id)
           if (!saved || (previous=JSON.parse(String(saved.row))).deleted) throw Error('Unknown resource')
@@ -74,6 +83,7 @@ export class Store implements RegistryStore {
         result = {...metadata({...previous,...data}),id,owner:s.owner,address:address(s.prefix,id),deleted:action==='delete',revision}
         event = {kind:'put',prefix:'',resource:[result],revision}
       }
+      if (action==='delete') this.db.prepare('DELETE FROM external WHERE id=?').run(id)
       this.applyEvent(s.owner,event); this.advance(s.owner,revision)
       this.db.prepare('UPDATE node SET rev=?').run(revision)
       this.db.prepare('INSERT INTO events VALUES(?,?)').run(revision,JSON.stringify(event))

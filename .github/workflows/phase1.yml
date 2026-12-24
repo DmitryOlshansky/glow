@@ -1,9 +1,9 @@
-name: Phase 1 registry
+name: Registry and native routing
 on:
   push:
-    paths: ['phase1/**', '.github/workflows/phase1.yml']
+    paths: ['phase1/**', 'phase2/**', '.github/workflows/phase1.yml']
   pull_request:
-    paths: ['phase1/**', '.github/workflows/phase1.yml']
+    paths: ['phase1/**', 'phase2/**', '.github/workflows/phase1.yml']
 permissions:
   contents: read
 jobs:
@@ -17,3 +17,6 @@ jobs:
           node-version: '24'
       - run: npm test
         working-directory: phase1
+
+      - name: Native IPv6 and UDP acceptance test
+        run: sudo env PATH="$PATH" unshare --net python3 phase2/test/native.py

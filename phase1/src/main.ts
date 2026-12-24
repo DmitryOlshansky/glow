@@ -1,3 +1,4 @@
+import {Tun} from '../../phase2/tun.ts'
 import http from 'node:http'
 import {readFileSync} from 'node:fs'
 import {Store} from './store.ts'
@@ -12,6 +13,13 @@ if (args[0]==='init') {
   if (!Array.isArray(config.allow) || !Number.isInteger(config.retention??256) || (config.retention??256)<1) throw Error('Invalid configuration')
   const store=new Store(config.db,config.prefix,config.retention)
   const net=new Network(store,config)
+  if (process.env.GLOW_TUN_FD) {
+    const tun=new Tun(Number(process.env.GLOW_TUN_FD),config.tun??'glow0')
+    net.tun=tun
+    net.syncTun=()=>tun.reconcile(store.externalAddresses(),[...net.claims.values()].filter(c=>c.owner!==net.owner).map(c=>c.prefix))
+    net.syncTun()
+    tun.receive(data=>net.packet(data))
+  } else if (config.tun) throw Error('Start TUN-enabled configurations with phase2/native.py')
   if(config.port!==undefined) await net.listen(config.port)
   const server=http.createServer(async(req,res)=>{
     try {
@@ -41,6 +49,15 @@ if (args[0]==='init') {
             lag:Object.fromEntries([...net.routes()].map(([o,r])=>[o,Math.max(0,r.route.revision-(vector[o]??0))])),
             events:store.eventCount(),resources:rows.filter(r=>!r.deleted).length,tombstones:rows.filter(r=>r.deleted).length}
         }
+      } else if(req.method==='POST' && path==='/v1/resources/external') {
+        if (!net.tun) throw Error('RegisterExternal requires a TUN device')
+        const row=store.mutate('registerExternal',0,body)
+        try { net.syncTun!() } catch(e) {
+          store.mutate('delete',row.id,{})
+          net.syncTun!()
+          throw e
+        }
+        result=row; status=201
       } else if(req.method==='POST' && path==='/v1/resources') { result=store.mutate('create',0,body); status=201 }
       else if(['PATCH','DELETE'].includes(req.method!) && /^\/v1\/resources\/[1-9]\d*$/.test(path))
         result=store.mutate(req.method==='PATCH'?'update':'delete',Number(path.split('/').pop()),body)
@@ -50,6 +67,7 @@ if (args[0]==='init') {
         result=store.mutate('readdress',0,{prefix:next}); net.refreshClaim()
       } else if(req.method==='POST' && path==='/v1/peers/connect') {net.connect(body.endpoint); result={connecting:body.endpoint}}
       else if(req.method==='POST' && path==='/v1/peers/listen') result={port:await net.listen(body.port)}
+      if (result && (req.method==='DELETE' || path==='/v1/node/readdress')) net.syncTun?.()
       if(result===undefined) {status=404; result={error:'Unknown endpoint'}}
       if(result.revision && req.method!=='GET') console.log(JSON.stringify({event:'mutation',revision:result.revision}))
       res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(result))

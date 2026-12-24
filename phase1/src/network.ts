@@ -1,3 +1,5 @@
+import {inspectPacket} from '../../phase2/routing.ts'
+import type {Tun} from '../../phase2/tun.ts'
 import {SyncEngine} from './sync.ts'
 import tls from 'node:tls'
 import { readFileSync } from 'node:fs'
@@ -5,7 +7,7 @@ import { createPublicKey, sign, verify, randomBytes } from 'node:crypto'
 import {compile} from './codec.ts'
 import {prefix, type RegistryStore} from './registry.ts'
 export const wire = compile(readFileSync(new URL('../registry.firefly',import.meta.url),'utf8'))
-const MAX_FRAME = 1024*1024, VERSION = 4
+const MAX_FRAME = 1024*1024, VERSION = 5
 const log = (event: string, fields: object) => console.log(JSON.stringify({event,...fields}))
 const domain = (name: string, body: Uint8Array) => Buffer.concat([Buffer.from('Glow/1/'+name+'\0'),body])
 function check(owner: string,name: string,body: Uint8Array,sig: Uint8Array) {
@@ -28,6 +30,8 @@ export class Network {
   endpointPeers = new Map<string,string>()
   claims = new Map<string,any>(); pending = new Map<string,any>(); busy = new Set<string>()
   transit = new Map<string,{link:Link,via:Link,until:number}>()
+  tun?: Tun
+  syncTun?: ()=>void
   syncEngine: SyncEngine; rejects = 0; conflicts = 0
   server?: tls.Server; port?:number; timer:NodeJS.Timeout
   constructor(store: RegistryStore,config:any) {
@@ -151,7 +155,29 @@ export class Network {
     const vector = Object.entries(this.store.vector()).map(([owner,revision])=>({owner,revision}))
     this.send(link,'heartbeat',{vector,claims:[...this.claims.values()].map(c=>this.claimWire(c)),routes})
   }
+  packet(data:Uint8Array, incoming?:Link) {
+    const packet=inspectPacket(data)
+    if (!packet) return
+    const claims=[...this.claims.values()]
+    const origin=claims.find(c=>c.prefix===packet.sourcePrefix)
+    const dest=claims.find(c=>c.prefix===packet.destinationPrefix)
+    if (!origin || !dest) return
+    if (incoming) {
+      if (origin.owner===this.owner) return
+      // Only accept sources reachable through this neighbor's advertised path.
+      if (!incoming.routes.some(r=>r.owner===origin.owner && !r.path.includes(this.owner))) return
+    } else if (origin.owner!==this.owner || !this.tun?.addresses.has(packet.source)) return
+    if (dest.owner===this.owner) {
+      if (incoming && this.tun?.addresses.has(packet.destination)) this.tun.deliver(data)
+      return
+    }
+    const next=this.routes().get(dest.owner)?.link
+    if (!next || next===incoming || data[7]<=1) return
+    data[7]--
+    try { this.send(next,'packet',{ipv6:data}) } catch { next.socket.destroy() }
+  }
   tick() {
+    try { this.syncTun?.() } catch(e) { log('tun_reconcile_failed',{reason:String(e)}) }
     for (const ep of this.endpoints) this.connect(ep)
     for (const [id,v] of this.transit) if (v.until<Date.now()) this.transit.delete(id)
     for (const link of this.links.values()) { try {this.beat(link)} catch {link.socket.destroy()} }
@@ -162,6 +188,7 @@ export class Network {
     }
   }
   handle(l:Link,name:string,v:any) {
+    if(name==='packet') { this.packet(v.ipv6,l); return }
     if(name==='heartbeat') {
       for (const c of v.claims) {
         try { this.observe(c) } catch(e) { if (!String(e).includes('address_conflict')) throw e }

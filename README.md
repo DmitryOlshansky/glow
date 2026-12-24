@@ -1,6 +1,6 @@
 # Glow
 
-[Firefly IDL and RPC](firefly/) · [Phase 1 registry node](phase1/) · [Archived JavaScript prototypes](archive/javascript/)
+[Run the browser shell](node/) · [Firefly IDL and RPC](firefly/) · [Phase 1 registry node](phase1/) · [Archived JavaScript prototypes](archive/javascript/)
 
 ## A meta-OS for the personal computing
 

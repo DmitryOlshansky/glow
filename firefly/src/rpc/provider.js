@@ -12,7 +12,7 @@ function dispatchFailure(error) {
 }
 
 export async function createProvider({schema, local, resources, send, invoke, authorize, disclose,
-    supports = () => true, notifications = new Set(), codec = {}, streams, maxBytes = 65507,
+    supports = () => true, notifications = new Set(), codec = {}, streams, streamsFor, maxBytes = 65507,
     capacity = 256, retention = 60000, now = () => performance.now()}) {
     const to = endpoint(local)
     validateLimits(maxBytes, capacity)
@@ -33,10 +33,11 @@ export async function createProvider({schema, local, resources, send, invoke, au
         const {call} = request
         if (!id && !notificationAllowed(call, notifications)) return
         const live = !transferable(schema, call)
-        if (live && (!id || !streams || streams.closed || streams.peer !== context.principal))
+        const session = live && (streamsFor ? streamsFor(context) : streams)
+        if (live && (!id || !session || session.closed || session.peer !== context.principal))
             return failure(Code.UnsupportedType)
         if (!await supports(call, context)) return failure(Code.UnsupportedType)
-        const incoming = live && streams.incoming()
+        const incoming = live && session.incoming()
         let args
         try {
             args = decodeArguments(schema, call, request.arguments,
@@ -58,7 +59,7 @@ export async function createProvider({schema, local, resources, send, invoke, au
 
         let result
         try {
-            result = await invoke(call, args, context)
+            result = await invoke(call, args, live ? {...context, streams: session} : context)
         } catch (error) {
             if (incoming) incoming.abort()
             // Once execution starts, only the operation can establish that
@@ -67,7 +68,7 @@ export async function createProvider({schema, local, resources, send, invoke, au
             return failure(Code.OutcomeUnknown)
         }
         if (!id) return
-        const outgoing = live && streams.outgoing()
+        const outgoing = live && session.outgoing()
         const data = encode(schema, call.result, result,
             {...codec, bounded: true, encodeEndpoint:outgoing?.encodeEndpoint})
         if (data.length + 8 > maxBytes) return failure(Code.ResponseTooLarge)

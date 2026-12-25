@@ -33,6 +33,16 @@
     <button id="refresh" disabled>↻ &nbsp; Refresh</button></div>
   <div class="meta"><code id="type">Log[String]</code><code id="address"></code></div>
   <nav id="views" hidden><button id="journalView">Journal</button><button id="methodView">Methods</button></nav>
+  <div id="screen" hidden>
+    <div class="screenTools">
+      <span id="screenStatus" role="status"></span>
+      <button id="resume" hidden>Reconnect</button>
+      <button id="orbit" aria-pressed="false" disabled>Orbit</button>
+      <button id="control" disabled>Take control</button>
+    </div>
+    <canvas id="viewport" width="1100" height="700" aria-label="Blender viewport"></canvas>
+    <small>Click to select · Middle-drag or enable Orbit and drag to rotate · Scroll to zoom</small>
+  </div>
   <div id="explorer" hidden>
     <details><summary>Resource identity</summary><p>Owner</p><code id="owner"></code><p>Type ID</p><code id="typeId"></code></details>
     <h2>Interface</h2>

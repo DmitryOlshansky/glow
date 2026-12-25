@@ -4,7 +4,7 @@ The browser and Node.js share [the node core](src/core.js), [link admission](src
 and the [Firefly runtime](../firefly/). The shell discovers resources and their Firefly definitions across connected
 nodes, invokes typed RPC methods and reads streamed results.
 
-See the [macOS Blender pointer experiment](macos/README.md) for the standalone Screen adapter tests.
+On Apple Silicon, run `npm run screen` from this directory to [view and control a disposable Blender window](macos/README.md) in the browser shell.
 
 ## Try a persistent three-node mesh
 

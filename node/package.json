@@ -10,7 +10,8 @@
     "test": "node --test",
     "mesh": "node src/mesh.js",
     "blender:build": "sh macos/build.sh",
-    "blender": "node macos/blender.mjs"
+    "blender": "node macos/blender.mjs",
+    "screen": "sh macos/build-capture.sh && node macos/screen.mjs"
   },
   "dependencies": {
     "ws": "^8.23.4"

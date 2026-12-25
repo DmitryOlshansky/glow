@@ -1,5 +1,18 @@
 # A Blender window as a Glow Screen on macOS
 
+## Working prototype
+
+[Run the macOS demo](../../node/macos/README.md) with `cd node && npm run screen`.
+The [Screen IDL](../../firefly/screen.firefly) exposes GetInfo, Watch, Present,
+ConnectInput and EndPresentation through the existing Glow browser link.
+The shell discovers the resource and decodes JPEG frames into a canvas.
+On Blender 5.3.1 the browser selected the cube, rotated the viewport with
+an Orbit drag and zoomed from 18.388 to 15.323. Blender reported the changes
+and the browser displayed the updated image. Input uses Blender GUI event
+simulation. Generic Cocoa input and remote deployment remain open.
+
+## Original design study
+
 Feasibility study for [GPE-002](../../specs/GPE-002-distributed-screens.md).
 Use a native adapter in the logged-in Mac user's GUI session. Glow owns
 the Screen reference and presentation sessions. Blender owns the scene,
@@ -9,7 +22,7 @@ accept process-targeted pointer events.
 ```text
 Mac                                                          browser
 Blender window → ScreenCaptureKit → encoder → Node → Firefly → canvas
-Blender process ← Quartz events ← Swift helper ← Node ← Firefly ← pointer
+Blender process ← event_simulate ← Unix socket ← Node ← Firefly ← pointer
 ```
 
 ## Evidence and limits
@@ -24,9 +37,7 @@ Blender process ← Quartz events ← Swift helper ← Node ← Firefly ← poin
   ConnectInput, with simultaneous synthetic traffic. A 56,000-byte payload
   encodes as 56,031 bytes. The probe supplies the module and registry
   directly and bypasses network admission. It implements only those two calls.
-- No live desktop capture, permission change, native event posting or GUI
-  interaction was performed. The decisive unknown is whether Blender's Cocoa
-  backend honors posted coordinates through an entire middle-button orbit.
+- The original probe used synthetic frames. The live results above supersede it.
 
 ## Launch and lifetime
 

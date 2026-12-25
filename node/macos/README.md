@@ -1,9 +1,56 @@
-# Blender pointer experiment
+# Blender Screen on macOS
 
 This is a local experiment for [GPE-002](../../specs/GPE-002-distributed-screens.md).
 It uses an Apple Silicon Mac, Swift command line tools, Node.js 24 and the
 standard Blender installation in /Applications. Tested with Blender 5.3.1.
-It does not run a network listener or record the screen.
+Use macOS 14 or newer in a logged-in desktop session.
+
+## Run the browser demo
+
+From the repository root, run
+
+```sh
+cd node
+npm ci
+npm run screen
+```
+
+The first run builds `.macos-build/Glow Capture.app`. In System Settings →
+Privacy & Security → Screen & System Audio Recording, enable **Glow Capture**
+and rerun the command if necessary. The helper is locally signed. After a
+rebuild macOS may require removing and re-adding the app. No Accessibility
+permission is needed for this demo.
+
+Open the full private link printed by Node in one browser tab on this Mac.
+Keep the link private. It contains a per-run credential and pins the host
+identity. The host listens on loopback over HTTP and WebSocket, enrolls
+the first authenticated browser identity and uses an in-memory registry.
+Do not forward the port. The disposable Blender process runs as your user
+and can access local files.
+
+1. Wait for the Blender image and choose **Take control**.
+2. Click the gray cube to select it. Middle-drag to orbit, or enable
+   **Orbit** and left-drag. Scroll over the viewport to zoom.
+3. **End session** releases control and stops this presentation.
+   Press Ctrl+C in the terminal to stop capture and discard the scene.
+
+Use `npm run screen -- --view-only` to disable input at the provider.
+Both modes launch a fresh GUI with event simulation enabled, which disables
+ordinary local input in that Blender window. Leave its size and 3D workspace
+unchanged. Opening additional windows or changing the workspace can end
+the demo. Keyboard, audio and clipboard are unsupported.
+
+ScreenCaptureKit captures only the launched window. The helper sends
+1100 × 700 JPEG frames at up to 15 fps over a private Unix socket.
+The [Screen provider](../src/screen.js) streams chunks over Firefly.
+Blender's [timer](screen.py) translates normalized browser positions into
+bottom-left workspace pixels and posts events inside Blender. A single
+controller holds the input stream. Loss of focus releases pressed buttons,
+and five seconds without input or heartbeat revokes control.
+
+## Standalone pointer experiments
+
+The following earlier probes run without a network listener or capture.
 
 ## Results on Blender 5.3.1
 

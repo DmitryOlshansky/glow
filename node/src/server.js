@@ -1,3 +1,4 @@
+import {publishScreen} from './screen.js'
 import {collectionType,publishCollection} from './keyvalue.js'
 import {validatePeer,validateOrigin,dialer} from './peers.js'
 import {manage} from './admin.js'
@@ -15,7 +16,7 @@ const root = new URL('../../',import.meta.url)
 const file = path => readFile(new URL(path,root))
 const browserPrefix = 'fd00:2::/64'
 const assets = new Map([
-    ['/','node/shell/index.html'], ['/methods.js','node/shell/methods.js'], ['/shell.js','node/shell/shell.js'], ['/style.css','node/shell/style.css'],
+    ['/','node/shell/index.html'], ['/screen.js','node/shell/screen.js'], ['/methods.js','node/shell/methods.js'], ['/shell.js','node/shell/shell.js'], ['/style.css','node/shell/style.css'],
     ...['address','registry','sync','browser','explorer','schemas'].map(name => ['/node/src/'+name+'.js','node/src/'+name+'.js']),
     ['/node/src/core.js','node/src/core.js'], ['/node/src/link.js','node/src/link.js'],
     ['/firefly/storage.firefly','firefly/storage.firefly']
@@ -37,13 +38,17 @@ export async function serverIdentity(path) {
 }
 
 export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed, keyFile, prefix = 'fd00:1::/64',
-    numericLog = false, collections = [], schemaFiles = [], retention, peers = [], browser = true, browserPeers = [], browserOrigins = [], interval = 10000, token} = {}) {
+    screen, numericLog = false, collections = [], schemaFiles = [], retention, peers = [], browser = true, browserPeers = [], browserOrigins = [], interval = 10000, token} = {}) {
     if (!tls && (host !== '127.0.0.1' || origin)) throw Error('Plain HTTP is loopback-only')
     if (tls && ((origin ? new URL(origin).protocol !== 'https:' || new URL(origin).origin !== origin : host !== '127.0.0.1') || (browser && !/^[a-f0-9]{64}$/.test(allowed))))
         throw Error('HTTPS requires a configured origin and browser NodeId')
     if (browser && prefix === browserPrefix) throw Error('Browser namespace is reserved')
     if (!Number.isSafeInteger(interval) || interval < 25 || interval > 60000) throw Error('Invalid heartbeat interval')
+    if (screen && (port !== 0 || host !== '127.0.0.1' || origin || keyFile || numericLog || collections.length ||
+        schemaFiles.length || peers.length || browserPeers.length || browserOrigins.length || token ||
+        !browser || !/^[0-9a-f]{64}$/.test(screen.token))) throw Error('Screen requires a private ephemeral listener')
     const publicModules = [(await file('firefly/storage.firefly')).toString()]
+    if (screen) publicModules.push((await file('firefly/screen.firefly')).toString())
     const keyValueSource = (await file('firefly/keyvalue.firefly')).toString()
     const keys = await serverIdentity(keyFile)
     const store = keyFile && openStore(keyFile+'.sqlite',keyFile,keys.id)
@@ -129,7 +134,9 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
         await node.call(resource,'Append',{value:numeric ? 0n : 'Node started'})
         return resource
     }
-    if (!node.revision) await createJournal('Node journal')
+    let presentation
+    if (screen) presentation = await publishScreen(node,screen.source,ctx => ctx.principal === allowed)
+    else if (!node.revision) await createJournal('Node journal')
     else for (const row of node.directory()) {
         if (collectionType(row.type)) await publishCollection(node,schema,store,row,permitted)
         else await createJournal(row.name,row.host,row.type)
@@ -154,6 +161,8 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
             if (req.headers.host !== new URL(origin).host) return reject(403)
             if (req.url.startsWith('/admin/'))
                 return await manage(req,res,{token,node,createJournal,connections,configure})
+            if (screen && ['/browser-peers','/admit'].includes(req.url) &&
+                req.headers['glow-screen'] !== screen.token) return reject(403)
             const source = req.headers.origin
             if (req.method === 'GET' && req.url === '/browser-peers') {
                 const id = req.headers['glow-node']
@@ -243,6 +252,7 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
     origin ??= (tls ? 'https' : 'http')+'://127.0.0.1:'+server.address().port
     for (const peer of peers) if (peer.origin) configure(peer.id,true)
     return {node,origin,configure,connections,close:async () => {
+        presentation?.close()
         for (const d of outgoing.values()) d.close()
         for (const client of ws.clients) client.terminate()
         ws.close()

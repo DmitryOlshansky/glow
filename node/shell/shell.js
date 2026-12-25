@@ -1,3 +1,4 @@
+import {screenView} from '/screen.js'
 import {methodExplorer} from '/methods.js'
 import {explorerSchema} from '/node/src/explorer.js'
 import {createNode} from '/node/src/core.js'
@@ -5,7 +6,7 @@ import {browserLink,discovery} from '/node/src/browser.js'
 import {identity} from '/node/src/link.js'
 
 const el = id => document.getElementById(id)
-let explorer, node, selected, links, pending
+let stopScreen, explorer, node, selected, links, pending
 
 async function browserIdentity() {
     const db = await new Promise((resolve,reject) => {
@@ -110,6 +111,8 @@ function directory() {
 }
 
 function select(resource) {
+    stopScreen?.()
+    stopScreen = undefined
     pending?.abort()
     pending = undefined
     selected = resource
@@ -123,7 +126,14 @@ function select(resource) {
     el('empty').hidden = false
     el('empty').textContent = resource ? 'Loading…' : 'No journal available.'
     controls()
-    explorer(resource)
+    const screen = resource?.type === 'Screen' && resource.typeId === 'e016c65bd672fa0bb6e361754cf252a18f'
+    explorer(screen ? undefined : resource)
+    el('screen').hidden = !screen
+    if (screen) {
+        el('refresh').hidden = el('journal').hidden = true
+        el('resume').onclick = () => select(resource)
+        stopScreen = screenView(node,resource)
+    }
     if (resource?.type === 'Log[String]') run()
 }
 
@@ -206,10 +216,17 @@ try {
     el('modules').textContent = 'Local · '+schema.files.slice(1).map(f => f.module).join(', ')
     const keys = await browserIdentity()
     el('browserId').textContent = keys.id
-    const response = await fetch('/browser-peers',{headers:{'Glow-Node':keys.id},redirect:'error'})
+    if (/^#screen=[a-f0-9]{64}\.[a-f0-9]{64}$/.test(location.hash)) {
+        sessionStorage.setItem('glow.screen',location.hash.slice(8))
+        history.replaceState(null,'',location.pathname)
+    }
+    const [screenId,screenToken] = (sessionStorage.getItem('glow.screen') ?? '').split('.')
+    const headers = {'Glow-Node':keys.id}
+    if (screenToken) headers['Glow-Screen'] = screenToken
+    const response = await fetch('/browser-peers',{headers,redirect:'error'})
     if (!response.ok) throw Error('Browser discovery unavailable ('+response.status+')')
     const {prefix,peers,discoveryOrigins = []} = await response.json()
-    const pin = localStorage.getItem('glow-peer')
+    const pin = screenId || localStorage.getItem('glow-peer')
     if (peers[0].origin !== location.origin || (pin && pin !== peers[0].id)) throw Error('Server identity changed')
     const namespace = 'glow.registry.'+keys.id+'.'
     const store = {
@@ -217,12 +234,12 @@ try {
             .map(k => JSON.parse(localStorage.getItem(k))),
         save:part => localStorage.setItem(namespace+part.id,JSON.stringify(part))
     }
-    node = createNode({schema,identity:keys,prefix,store,changed:directory})
+    node = createNode({schema,identity:keys,prefix,store:screenId ? undefined : store,changed:directory})
     explorer = methodExplorer(node,run)
     el('local').textContent = prefix
     function changed(c) {
         const {peer} = c
-        if (c.state === 'active' && peer.origin === location.origin) localStorage.setItem('glow-peer',peer.id)
+        if (!screenId && c.state === 'active' && peer.origin === location.origin) localStorage.setItem('glow-peer',peer.id)
         network()
     }
     const discover = discovery(node,peers,discoveryOrigins,peer => {
@@ -232,7 +249,7 @@ try {
         showPeer(link)
         link.enable(true)
     })
-    links = peers.map((peer,i) => browserLink(node,peer,changed,i === 0 ? {discover} : {}))
+    links = peers.map((peer,i) => browserLink(node,peer,changed,i === 0 ? {discover,screenToken} : {}))
     links.forEach(showPeer)
     setInterval(renderRegistry,1500)
     el('toggle').disabled = false

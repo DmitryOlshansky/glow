@@ -5,7 +5,7 @@ import {ownerId} from './registry.js'
 // A separate lifecycle per target. Disabling a peer cancels both admission
 // and backoff, even if a response was already queued for the old attempt.
 export function browserLink(node,peer,changed,{
-    discover, request = fetch, open = (url,protocol) => new WebSocket(url,protocol)
+    discover, screenToken, request = fetch, open = (url,protocol) => new WebSocket(url,protocol)
 } = {}) {
     let controller, link, timer, failures = 0
     const connection = {peer,state:'disconnected',enabled:false,enable}
@@ -31,6 +31,7 @@ export function browserLink(node,peer,changed,{
             const response = await request(peer.origin+'/admit',{
                 method:'POST',credentials:'omit',redirect:'error',
                 headers:{'Glow-Node':node.identity.id,'Glow-Prefix':node.prefix,
+                    ...(screenToken ? {'Glow-Screen':screenToken} : {}),
                     ...(discover ? {'Glow-Discover':'1'} : {})},
                 signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])
             })

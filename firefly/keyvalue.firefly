@@ -1,0 +1,37 @@
+module glow.keyvalue
+
+@id(0x571948257c884045b9fdad53ee5fc8ed)
+resource KeyValue[K: Key, V: Storable] {
+    @id(0x1dbf7ae868344ab2a48670483aa56412)
+    Get(@1 key: K) -> Optional[V]
+
+    @id(0xa141889a065d4f7f904f7d64e63149dc)
+    Put(@1 key: K, @2 value: V)
+
+    @id(0x196be835ccfe46a89b9e36cc4e07809d)
+    Delete(@1 key: K) -> bool
+
+    @id(0x2488ab64bc164c9781446547300b3c2b)
+    Count() -> u64
+
+    @id(0x2903b17ffde349d0b32e34ab209dea5f)
+    Keys() -> Reader[K]
+}
+
+@id(0x54f266ec6d4643fab5a6c85d203cba41)
+resource KeySet[K: Key] {
+    @id(0x7d8625212c0f479ea0bbff033900926a)
+    Contains(@1 key: K) -> bool
+
+    @id(0x1085f1a912a742708add7028c9912a1c)
+    Add(@1 key: K) -> bool
+
+    @id(0x522fd227fdf24405a8f4e3b4eb61855a)
+    Delete(@1 key: K) -> bool
+
+    @id(0x010b06eea9454c218f6795b2abbd640c)
+    Count() -> u64
+
+    @id(0x575ec83ab2de41d4a86d455034cbf387)
+    Keys() -> Reader[K]
+}

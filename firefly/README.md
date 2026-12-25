@@ -13,6 +13,7 @@ Tests use the built-in Node.js test runner.
 ```sh
 npm test
 node idl.js check storage.firefly
+node idl.js check keyvalue.firefly
 node idl.js freeze storage.firefly
 node idl.js compare storage.firefly storage.firefly
 python3 -m http.server 8765 --bind 127.0.0.1

@@ -1,10 +1,11 @@
-import {compile} from '/firefly/src/idl/index.js'
+import {methodExplorer} from '/methods.js'
+import {explorerSchema} from '/node/src/explorer.js'
 import {createNode} from '/node/src/core.js'
-import {attach, identity, protocol} from '/node/src/link.js'
+import {browserLink,discovery} from '/node/src/browser.js'
+import {identity} from '/node/src/link.js'
 
 const el = id => document.getElementById(id)
-let node, link, selected, online = true, retry, failures = 0, generation = 0
-let busy = false
+let explorer, node, selected, links, pending
 
 async function browserIdentity() {
     const db = await new Promise((resolve,reject) => {
@@ -26,58 +27,127 @@ async function browserIdentity() {
     return identity(keys)
 }
 
-function status(state) {
-    document.body.dataset.state = state
-    el('status').textContent = state[0].toUpperCase()+state.slice(1)
-    el('toggle').textContent = online ? 'Disconnect' : 'Connect'
-    controls()
+function network() {
+    const active = links.filter(c => c.state === 'active').length
+    const enabled = links.some(c => c.enabled)
+    document.body.dataset.state = active ? 'active' : 'offline'
+    el('status').textContent = active+' / '+links.length+' online'
+    el('toggle').textContent = enabled ? 'Disconnect' : 'Connect'
+    for (const c of links) {
+        c.button.textContent = c.enabled ? 'Disconnect' : 'Connect'
+        c.summary.className = c.state
+        c.summary.textContent = c.state+(c.discovered ? ' · discovered' : '')+(c.error ? ' · '+c.error : '')
+    }
+    directory()
 }
+
+function showPeer(c) {
+    const row = document.createElement('div')
+    const prefix = document.createElement('code')
+    prefix.textContent = c.peer.prefix
+    c.button = document.createElement('button')
+    c.button.onclick = () => c.enable(!c.enabled)
+    c.summary = document.createElement('small')
+    row.title = c.peer.origin
+    row.append(c.button,prefix,c.summary)
+    el('peers').append(row)
+    const label = document.createElement('p')
+    label.textContent = c.peer.origin
+    const id = document.createElement('code')
+    id.textContent = c.peer.id
+    el('identities').append(label,id)
+}
+
 function controls() {
-    const disabled = !selected || busy || document.body.dataset.state !== 'active'
-    for (const id of ['refresh','entry','append']) el(id).disabled = disabled
+    for (const id of ['refresh','entry','append']) el(id).disabled = !selected || !!pending
+}
+
+function renderRegistry() {
+    const rows = node.registry.status().filter(row => row.owner !== node.identity.id)
+    el('registry').replaceChildren(...rows.map(row => {
+        const div = document.createElement('div')
+        const title = document.createElement('code')
+        title.textContent = row.prefix ?? row.owner.slice(0,12)+'…'
+        const summary = document.createElement('small')
+        summary.textContent = 'Rev '+row.version+' · '+row.state+(row.lag ? ' · '+row.lag+' behind' : '')
+        const error = node.schemaStatus(row.prefix)?.error
+        if (error) summary.textContent += ' · Schema rejected · '+error
+        div.append(title,summary)
+        return div
+    }))
 }
 
 function directory() {
-    const list = node.resources().filter(r => r.type === 'Log[String]')
+    renderRegistry()
+    const active = links.filter(c => c.state === 'active').map(c => c.peer.id)
+    el('learned').replaceChildren(...links.flatMap(({peer}) => {
+        const status = node.schemaStatus(peer.prefix)
+        if (!status?.modules.length) return []
+        const line = document.createElement('p')
+        line.textContent = peer.prefix+' · '+status.modules.join(', ')
+        return [line]
+    }))
+    const list = node.resources().filter(r => active.includes(r.owner))
+        .sort((a,b) => active.indexOf(a.owner)-active.indexOf(b.owner) || a.host-b.host)
+    const current = list.find(r => r.owner === selected?.owner && r.address === selected.address && r.type === selected.type && r.typeId === selected.typeId)
+    if (current) el('name').textContent = current.name
+    else select(list.find(r => r.type === 'Log[String]') ?? list[0])
     el('resources').replaceChildren()
     for (const r of list) {
         const button = document.createElement('button')
         const type = document.createElement('code')
-        type.textContent = r.type
+        type.textContent = r.address+' · '+r.type
         button.append(r.name,type)
-        button.onclick = () => { if (!busy) select(r) }
+        button.setAttribute('aria-pressed',String(selected?.address === r.address))
+        button.onclick = () => {
+            if (selected?.address === r.address) return
+            select(r)
+            directory()
+        }
         el('resources').append(button)
     }
-    if (!list.length) {
-        el('resources').textContent = online ? 'Discovering…' : 'Disconnected'
-        selected = undefined
-        controls()
-    } else if (!list.some(r => r.address === selected?.address)) select(list[0])
+    if (!list.length) el('resources').textContent = active.length ? 'No resources' : 'No nodes online'
 }
 
 function select(resource) {
+    pending?.abort()
+    pending = undefined
     selected = resource
-    el('name').textContent = resource.name
-    el('type').textContent = resource.type
-    el('address').textContent = resource.address
-    if (document.body.dataset.state === 'active') run()
+    el('name').textContent = resource?.name ?? 'Journal'
+    el('type').textContent = resource?.type ?? 'Log[String]'
+    el('address').textContent = resource?.address ?? ''
+    el('entry').value = ''
+    el('notice').textContent = el('operation').textContent = ''
+    el('rows').replaceChildren()
+    el('count').textContent = '0'
+    el('empty').hidden = false
+    el('empty').textContent = resource ? 'Loading…' : 'No journal available.'
+    controls()
+    explorer(resource)
+    if (resource?.type === 'Log[String]') run()
 }
 
 async function run(message) {
-    if (busy || !selected) return
+    if (pending || !selected) return
     const resource = selected
-    busy = true
+    pending = new AbortController()
+    const {signal} = pending
+    const call = (method,args) => node.call(resource,method,args,{signal})
     controls()
     el('notice').textContent = ''
     try {
         if (message !== undefined) {
             el('operation').textContent = 'Append()'
-            await node.call(resource,'Append',{value:message})
+            await call('Append',{value:message})
+            if (selected !== resource) return
             el('entry').value = ''
         }
         el('operation').textContent = 'Follow()'
-        const offset = await node.call(resource,'First')
-        const reader = await node.call(resource,'Follow',{offset})
+        const offset = await call('First')
+        if (selected !== resource) return
+        const reader = await call('Follow',{offset})
+        if (signal.aborted) return reader.cancel()
+        signal.addEventListener('abort',() => reader.cancel(),{once:true})
         const rows = []
         for await (const value of reader) {
             if (rows.length >= 1024) throw Error('Journal limit reached')
@@ -93,49 +163,15 @@ async function run(message) {
         el('count').textContent = rows.length
         el('operation').textContent = 'Follow('+offset+') · complete'
     } catch (error) {
+        if (selected !== resource) return
+        el('empty').textContent = 'Could not load journal.'
         el('operation').textContent = ''
         el('notice').textContent = error.message
     } finally {
-        busy = false
-        controls()
-        if (selected && selected !== resource) run()
-    }
-}
-
-async function connect() {
-    const attempt = ++generation
-    status('connecting')
-    try {
-        const res = await fetch('/admit',{method:'POST',headers:{'Glow-Node':node.identity.id}})
-        if (!res.ok) throw Error('Admission rejected ('+res.status+')')
-        const {ticket,binding,prefix,expected} = await res.json()
-        if (generation !== attempt) return
-        if (prefix !== node.prefix) throw Error('Unexpected browser namespace')
-        const pin = localStorage.getItem('glow-peer')
-        if (pin && pin !== expected.id) throw Error('Server identity changed')
-        el('remote').textContent = expected.prefix
-        el('serverId').textContent = expected.id
-        const url = new URL('/glow/'+ticket,location.href)
-        url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-        const socket = new WebSocket(url,protocol)
-        link = attach(node,socket,{initiator:true,binding,expected,status:state => {
-            if (generation !== attempt) return
-            status(state)
-            if (state === 'active') {
-                failures = 0
-                localStorage.setItem('glow-peer',expected.id)
-                el('notice').textContent = ''
-                if (selected) run()
-            }
-        }})
-        const reason = await link.ended
-        throw Error(reason)
-    } catch (error) {
-        if (!online || generation !== attempt) return
-        status('reconnecting')
-        el('notice').textContent = error.message
-        const wait = Math.min(30000,500 * 2 ** failures++) * (0.5 + Math.random()/2)
-        retry = setTimeout(connect,wait)
+        if (!signal.aborted) {
+            pending = undefined
+            controls()
+        }
     }
 }
 
@@ -146,22 +182,66 @@ document.querySelector('form').onsubmit = event => {
 }
 el('toggle').disabled = true
 try {
-    const schema = compile(await (await fetch('/firefly/storage.firefly')).text())
+    const storage = await (await fetch('/firefly/storage.firefly')).text()
+    const saved = sessionStorage.getItem('glow.schemas')
+    el('resetSchemas').hidden = !saved
+    el('resetSchemas').onclick = () => {
+        sessionStorage.removeItem('glow.schemas')
+        location.reload()
+    }
+    el('files').onchange = async event => {
+        try {
+            const files = [...event.target.files]
+            if (!files.length) return
+            if (files.reduce((sum,f) => sum+f.size,0) > 1048576) throw Error('Schema limit is 1 MiB')
+            const sources = await Promise.all(files.map(f => f.text()))
+            explorerSchema(storage,sources)
+            sessionStorage.setItem('glow.schemas',JSON.stringify(sources))
+            location.reload()
+        } catch (error) {
+            el('schemaError').textContent = error.message
+        }
+    }
+    const schema = explorerSchema(storage,JSON.parse(saved ?? '[]'))
+    el('modules').textContent = 'Local · '+schema.files.slice(1).map(f => f.module).join(', ')
     const keys = await browserIdentity()
-    node = createNode({schema,identity:keys,prefix:'fd00:2::/64',changed:directory})
-    el('local').textContent = node.prefix
     el('browserId').textContent = keys.id
+    const response = await fetch('/browser-peers',{headers:{'Glow-Node':keys.id},redirect:'error'})
+    if (!response.ok) throw Error('Browser discovery unavailable ('+response.status+')')
+    const {prefix,peers,discoveryOrigins = []} = await response.json()
+    const pin = localStorage.getItem('glow-peer')
+    if (peers[0].origin !== location.origin || (pin && pin !== peers[0].id)) throw Error('Server identity changed')
+    const namespace = 'glow.registry.'+keys.id+'.'
+    const store = {
+        load:() => Object.keys(localStorage).filter(k => k.startsWith(namespace))
+            .map(k => JSON.parse(localStorage.getItem(k))),
+        save:part => localStorage.setItem(namespace+part.id,JSON.stringify(part))
+    }
+    node = createNode({schema,identity:keys,prefix,store,changed:directory})
+    explorer = methodExplorer(node,run)
+    el('local').textContent = prefix
+    function changed(c) {
+        const {peer} = c
+        if (c.state === 'active' && peer.origin === location.origin) localStorage.setItem('glow-peer',peer.id)
+        network()
+    }
+    const discover = discovery(node,peers,discoveryOrigins,peer => {
+        const link = browserLink(node,peer,changed)
+        link.discovered = true
+        links.push(link)
+        showPeer(link)
+        link.enable(true)
+    })
+    links = peers.map((peer,i) => browserLink(node,peer,changed,i === 0 ? {discover} : {}))
+    links.forEach(showPeer)
+    setInterval(renderRegistry,1500)
     el('toggle').disabled = false
     el('toggle').onclick = () => {
-        online = !online
-        if (online) return connect()
-        generation++
-        clearTimeout(retry)
-        link?.close()
-        status('disconnected')
+        const on = !links.some(c => c.enabled)
+        links.forEach(c => c.enable(on))
     }
-    connect()
+    links.forEach(c => c.enable(true))
 } catch (error) {
-    status('unavailable')
+    el('status').textContent = 'Unavailable'
     el('notice').textContent = error.message
 }

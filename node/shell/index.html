@@ -16,19 +16,40 @@
 <main>
 <aside>
   <h2>Network</h2>
-  <div class="path">
-    <div><b>Browser</b><small>Local node</small><code id="local">—</code></div>
-    <div><b>Node.js</b><small>Direct peer</small><code id="remote">—</code></div>
-  </div>
+  <div id="peers"></div>
   <h2>Resources</h2>
   <div id="resources">Discovering…</div>
-  <details><summary>Node identities</summary><p>Browser</p><code id="browserId"></code><p>Node.js</p><code id="serverId"></code></details>
+  <details><summary>Firefly schemas</summary>
+    <p id="modules"></p><div id="learned"></div><p>Load trusted .firefly files for this tab. Changing schemas reloads the shell.</p>
+    <input id="files" type="file" multiple accept=".firefly" aria-label="Load schemas">
+    <button id="resetSchemas" hidden>Clear loaded schemas</button><p id="schemaError" role="alert"></p>
+  </details>
+  <details><summary>Registry sync</summary><div id="registry"></div></details>
+  <details><summary>Node identities</summary><p>Browser · <span id="local"></span></p><code id="browserId"></code><div id="identities"></div></details>
 </aside>
 <section>
   <div class="title"><div><div class="eyebrow">Firefly resource</div>
     <h1 id="name">Journal</h1></div>
     <button id="refresh" disabled>↻ &nbsp; Refresh</button></div>
   <div class="meta"><code id="type">Log[String]</code><code id="address"></code></div>
+  <nav id="views" hidden><button id="journalView">Journal</button><button id="methodView">Methods</button></nav>
+  <div id="explorer" hidden>
+    <details><summary>Resource identity</summary><p>Owner</p><code id="owner"></code><p>Type ID</p><code id="typeId"></code></details>
+    <h2>Interface</h2>
+    <div id="methods"></div>
+    <div id="invokePanel">
+      <small id="declaring"></small>
+      <div id="params"></div>
+      <label for="args">Arguments · JSON</label>
+      <textarea id="args" rows="5" spellcheck="false"></textarea>
+      <div id="writer" hidden><label for="items">Writer items · JSON array</label><textarea id="items" rows="4"></textarea></div>
+      <small>Quote large integers to preserve precision. Use hex for byte sequences.</small>
+      <div class="input"><button id="invoke">Invoke</button><button id="cancel" hidden>Cancel</button></div>
+      <div class="bar"><h2>Result</h2><code id="resultType"></code></div>
+      <pre id="result" role="status"></pre>
+    </div>
+  </div>
+  <div id="journal">
   <form><label for="entry">New entry</label>
     <div class="input"><input id="entry" autocomplete="off" placeholder="Write a message to the node…" maxlength="512" required disabled>
     <button id="append" disabled>Append &nbsp; ↵</button></div>
@@ -37,6 +58,7 @@
   <div class="bar"><h2>Entries <span id="count">0</span></h2><code id="operation"></code></div>
   <div class="list"><table><thead><tr><th>Offset</th><th>Message</th></tr></thead><tbody id="rows"></tbody></table>
   <p id="empty">Waiting for the resource directory…</p></div>
+  </div>
 </section>
 </main>
 <script type="module" src="/shell.js"></script>

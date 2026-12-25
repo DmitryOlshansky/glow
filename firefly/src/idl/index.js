@@ -41,8 +41,16 @@ function bind(params, args, parent = new Map()) {
     return scope
 }
 
-export function compile(source, dependencies = []) {
-    const files = [source, ...dependencies].map(parse)
+export function compile(source, dependencies = [], {workLimit = Infinity} = {}) {
+    // A compact schema can expand into a large tree of aliases or bases.
+    // Share a budget across recursive calls, resetting at each public entry.
+    let remaining = workLimit
+    function charge(cost = 1) {
+        remaining -= cost
+        if (remaining < 0) throw RangeError('Schema work limit')
+    }
+    const sources = Object.freeze([source, ...dependencies])
+    const files = sources.map(parse)
     const modules = new Map(), declarations = new Map(), ids = new Map()
     for (const file of files) {
         if (modules.has(file.module)) throw Error('Duplicate module ' + file.module)
@@ -62,6 +70,7 @@ export function compile(source, dependencies = []) {
     function lookup(name, mod) {
         if (builtins.has(name)) return builtins.get(name)
         const paths = [mod, ...modules.get(mod).imports]
+        charge(paths.length)
         const matches = new Set(paths.map(m => declarations.get(m + '.' + name)).filter(Boolean))
         const qualified = declarations.get(name)
         if (qualified && paths.includes(qualified.module)) matches.add(qualified)
@@ -79,6 +88,7 @@ export function compile(source, dependencies = []) {
     }
 
     function resolve(expr, mod, scope, check = true, aliases = new Set()) {
+        charge()
         if (typeof expr === 'bigint') return integer('u64', expr)
         if (scope.has(expr.name)) {
             if (expr.args.length) throw Error('Parameter cannot take arguments')
@@ -98,6 +108,7 @@ export function compile(source, dependencies = []) {
         return t
     }
     function fields(items, d, scope, check) {
+        charge(items.length)
         return fieldsById(items).map(m => {
             const type = m.fields ? {kind: 'struct', fields: fields(m.fields, d, scope, check)}
                 : memberType(m.type, d, scope, check)
@@ -111,6 +122,7 @@ export function compile(source, dependencies = []) {
         return fields(t.decl.members, t.decl, bind(t.decl.params, t.args), check)
     }
     function satisfies(t, constraint, seen = new Set()) {
+        charge()
         if (constraint === 'u64') return isConstant(t)
         if (isConstant(t)) return false
         if (constraint === 'Message') return true
@@ -131,9 +143,11 @@ export function compile(source, dependencies = []) {
     // Unwrapping Box[Box[T]] revisits Box with a smaller argument. Expanding
     // Node[T] into a required Node[List[T]] never reaches a finite leaf.
     function typeDepth(t) {
+        charge()
         return t.args?.length ? 1 + Math.max(...t.args.map(typeDepth)) : 1
     }
     function finite(t, seen = new Map()) {
+        charge()
         if (t.name === 'Array') return t.args[1] === 0n || finite(t.args[0], seen)
         if (t.name === 'Result') return t.args.some(a => finite(a, seen))
         if (!['struct','variant'].includes(t.kind)) return true
@@ -167,6 +181,7 @@ export function compile(source, dependencies = []) {
         })
     }
     function checkInheritance(t, path = new Set()) {
+        charge()
         if (!t.decl) return
         if (path.has(t.decl)) throw Error('Cyclic inheritance')
         for (const base of bases(t)) checkInheritance(base, new Set(path).add(t.decl))
@@ -216,8 +231,9 @@ export function compile(source, dependencies = []) {
         collect(type(name))
         return result
     }
-    async function call(resource, name, args = []) {
-        const matches = methods(resource).filter(m => m.method.name === name)
+    async function call(resource, name, args = [], declaringId) {
+        const matches = methods(resource).filter(m => m.method.name === name &&
+            (declaringId === undefined || hex(encodeTypeId(m.declaring)) === declaringId))
         if (matches.length !== 1) throw Error('Unknown or ambiguous method ' + name)
         const {declaring, method} = matches[0]
         const actuals = args.map(a => typeof a === 'string' ? type(a) : integer('u64', a))
@@ -231,7 +247,14 @@ export function compile(source, dependencies = []) {
         }
         return {members: d.kind === 'enum' ? active(d.members) : layout(t)}
     }
-    return {files, type, typeId: name => encodeTypeId(type(name)), fromId, layout, satisfies, methods, call, signature, describe}
+    const api = {type, typeId: name => encodeTypeId(type(name)), fromId, layout, satisfies, methods, call, signature, describe}
+    if (Number.isFinite(workLimit)) {
+        for (const [name,fn] of Object.entries(api)) api[name] = (...args) => {
+            remaining = workLimit
+            return fn(...args)
+        }
+    }
+    return {sources,files,...api}
 }
 export {encode, decode, encodeArguments, decodeArguments} from './values.js'
 export {compatibility} from './compatibility.js'

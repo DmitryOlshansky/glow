@@ -1,1 +1,6 @@
 .glow-node-key.json
+
+.glow-node-key.json.*
+.glow-mesh/
+
+.macos-build/

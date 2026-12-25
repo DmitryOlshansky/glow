@@ -4,3 +4,7 @@
 .glow-mesh/
 
 .macos-build/
+
+.glow-screen-key.json*
+
+.glow-screen/

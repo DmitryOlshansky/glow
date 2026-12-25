@@ -16,7 +16,8 @@ const root = new URL('../../',import.meta.url)
 const file = path => readFile(new URL(path,root))
 const browserPrefix = 'fd00:2::/64'
 const assets = new Map([
-    ['/','node/shell/index.html'], ['/screen.js','node/shell/screen.js'], ['/methods.js','node/shell/methods.js'], ['/shell.js','node/shell/shell.js'], ['/style.css','node/shell/style.css'],
+    ['/identity.js','node/shell/identity.js'],
+    ['/','node/shell/index.html'], ['/screen.js','node/shell/screen.js'], ['/quality.js','node/shell/quality.js'], ['/src/keys.js','node/src/keys.js'], ['/methods.js','node/shell/methods.js'], ['/shell.js','node/shell/shell.js'], ['/style.css','node/shell/style.css'],
     ...['address','registry','sync','browser','explorer','schemas'].map(name => ['/node/src/'+name+'.js','node/src/'+name+'.js']),
     ['/node/src/core.js','node/src/core.js'], ['/node/src/link.js','node/src/link.js'],
     ['/firefly/storage.firefly','firefly/storage.firefly']
@@ -38,21 +39,40 @@ export async function serverIdentity(path) {
 }
 
 export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed, keyFile, prefix = 'fd00:1::/64',
-    screen, numericLog = false, collections = [], schemaFiles = [], retention, peers = [], browser = true, browserPeers = [], browserOrigins = [], interval = 10000, token} = {}) {
+    screen, pairing, numericLog = false, collections = [], schemaFiles = [], retention, peers = [], browser = true, browserPeers = [], browserOrigins = [], interval = 10000, token} = {}) {
     if (!tls && (host !== '127.0.0.1' || origin)) throw Error('Plain HTTP is loopback-only')
     if (tls && ((origin ? new URL(origin).protocol !== 'https:' || new URL(origin).origin !== origin : host !== '127.0.0.1') || (browser && !/^[a-f0-9]{64}$/.test(allowed))))
         throw Error('HTTPS requires a configured origin and browser NodeId')
     if (browser && prefix === browserPrefix) throw Error('Browser namespace is reserved')
     if (!Number.isSafeInteger(interval) || interval < 25 || interval > 60000) throw Error('Invalid heartbeat interval')
-    if (screen && (port !== 0 || host !== '127.0.0.1' || origin || keyFile || numericLog || collections.length ||
-        schemaFiles.length || peers.length || browserPeers.length || browserOrigins.length || token ||
-        !browser || !/^[0-9a-f]{64}$/.test(screen.token))) throw Error('Screen requires a private ephemeral listener')
+    if (pairing && (!tls || browser || peers.length || screen || keyFile || token || typeof pairing !== 'function'))
+        throw Error('Pairing requires an isolated HTTPS listener')
+    const remoteScreen = screen?.network === true
+    if (screen && (numericLog || collections.length || schemaFiles.length || browserPeers.length || token ||
+        !browser || !screen.source || typeof (screen.source.picture ?? screen.source.latest) !== 'function'))
+        throw Error('Screen requires a dedicated listener')
+    if (remoteScreen) {
+        if (!tls || !keyFile || screen.token !== undefined || !['view','control'].includes(screen.access) ||
+            peers.some(p=>p.id === allowed || p.browserOrigin !== undefined ||
+                (p.origin !== undefined && !p.origin.startsWith('https://')) ||
+                (p.screenAccess !== undefined && !['view','control'].includes(p.screenAccess))) ||
+            browserOrigins.some(o=>!o.startsWith('https://')))
+            throw Error('Network Screen requires TLS, a dedicated identity and explicit access')
+        tls = {...tls,minVersion:'TLSv1.3'}
+    } else if (screen && (tls || port !== 0 || host !== '127.0.0.1' || origin || keyFile ||
+        peers.length || browserOrigins.length || !/^[0-9a-f]{64}$/.test(screen.token)))
+        throw Error('Screen requires a private ephemeral listener')
     const publicModules = [(await file('firefly/storage.firefly')).toString()]
     if (screen) publicModules.push((await file('firefly/screen.firefly')).toString())
     const keyValueSource = (await file('firefly/keyvalue.firefly')).toString()
     const keys = await serverIdentity(keyFile)
     const store = keyFile && openStore(keyFile+'.sqlite',keyFile,keys.id)
     const previous = store?.load().find(p => p.id === keys.id)?.entries ?? []
+    if ((screen && previous.some(row=>row.type !== 'Screen')) ||
+        (!screen && previous.some(row=>row.type === 'Screen'))) {
+        store?.close()
+        throw Error('Use a dedicated Screen registry')
+    }
     if (collections.length || previous.some(row => collectionType(row.type)))
         publicModules.push(keyValueSource)
     for (const path of schemaFiles) publicModules.push(await readFile(path,'utf8'))
@@ -135,8 +155,14 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
         return resource
     }
     let presentation
-    if (screen) presentation = await publishScreen(node,screen.source,ctx => ctx.principal === allowed)
-    else if (!node.revision) await createJournal('Node journal')
+    if (screen) {
+        // After a crash retire the old incarnation before publishing the fresh window.
+        for (const row of previous) node.remove(row.host)
+        const access = ctx => ctx.principal === allowed
+            ? (remoteScreen ? screen.access : 'control')
+            : policy.has(ctx.principal) ? policy.get(ctx.principal).screenAccess ?? 'discover' : undefined
+        presentation = await publishScreen(node,screen.source,access,screen.activity)
+    } else if (!node.revision) await createJournal('Node journal')
     else for (const row of node.directory()) {
         if (collectionType(row.type)) await publishCollection(node,schema,store,row,permitted)
         else await createJournal(row.name,row.host,row.type)
@@ -159,9 +185,10 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
         const reject = code => { res.writeHead(code); res.end() }
         try {
             if (req.headers.host !== new URL(origin).host) return reject(403)
+            if (pairing && req.url === '/pair') return await pairing(req,res,origin)
             if (req.url.startsWith('/admin/'))
                 return await manage(req,res,{token,node,createJournal,connections,configure})
-            if (screen && ['/browser-peers','/admit'].includes(req.url) &&
+            if (screen && !remoteScreen && ['/browser-peers','/admit'].includes(req.url) &&
                 req.headers['glow-screen'] !== screen.token) return reject(403)
             const source = req.headers.origin
             if (req.method === 'GET' && req.url === '/browser-peers') {
@@ -204,7 +231,9 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
                     expected:{id:node.identity.id,prefix:node.prefix}}))
             }
             if (req.method !== 'GET') return reject(405)
-            const path = assets.get(req.url) ??
+            const pairAsset = pairing && (req.url === '/' ? 'node/shell/pair.html' :
+                req.url === '/pair.js' ? 'node/shell/pair.js' : undefined)
+            const path = (pairAsset || assets.get(req.url)) ??
                 (/^\/firefly\/src\/(idl|rpc|streams)\/[a-z0-9]+\.js$/.test(req.url) ? req.url.slice(1) : null)
             if (!path) return reject(404)
             const bytes = await file(path)
@@ -252,12 +281,15 @@ export async function start({port = 0, host = '127.0.0.1', tls, origin, allowed,
     origin ??= (tls ? 'https' : 'http')+'://127.0.0.1:'+server.address().port
     for (const peer of peers) if (peer.origin) configure(peer.id,true)
     return {node,origin,configure,connections,close:async () => {
-        presentation?.close()
-        for (const d of outgoing.values()) d.close()
-        for (const client of ws.clients) client.terminate()
-        ws.close()
-        await new Promise(resolve => {server.close(resolve); server.closeAllConnections()})
-        store?.close()
+        try {
+            presentation?.close()
+        } finally {
+            for (const d of outgoing.values()) d.close()
+            for (const client of ws.clients) client.terminate()
+            ws.close()
+            await new Promise(resolve => {server.close(resolve); server.closeAllConnections()})
+            store?.close()
+        }
     }}
 }
 

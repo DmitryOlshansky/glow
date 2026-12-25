@@ -34,14 +34,29 @@
   <div class="meta"><code id="type">Log[String]</code><code id="address"></code></div>
   <nav id="views" hidden><button id="journalView">Journal</button><button id="methodView">Methods</button></nav>
   <div id="screen" hidden>
+    <p id="screenOwner" hidden></p>
     <div class="screenTools">
       <span id="screenStatus" role="status"></span>
+      <label id="qualityLabel">Quality <select id="quality" disabled><option value="auto">Auto</option></select></label>
       <button id="resume" hidden>Reconnect</button>
-      <button id="orbit" aria-pressed="false" disabled>Orbit</button>
+      <div id="navigation" role="group" aria-label="Left drag">
+        <button id="orbit" aria-pressed="false" disabled>Orbit</button>
+        <button id="pan" aria-pressed="false" disabled>Pan</button>
+        <button id="zoom" aria-pressed="false" disabled>Zoom</button>
+      </div>
       <button id="control" disabled>Take control</button>
     </div>
-    <canvas id="viewport" width="1100" height="700" aria-label="Blender viewport"></canvas>
-    <small>Click to select · Middle-drag or enable Orbit and drag to rotate · Scroll to zoom</small>
+    <div id="metrics" title="RPC round trip, average encode and decode times, and estimated 95th percentile from encoding to canvas draw"></div>
+    <canvas id="viewport" tabindex="-1" aria-describedby="screenHelp" width="1100" height="700" aria-label="Blender viewport"></canvas>
+    <small id="screenHelp">Click to select · Middle-drag to orbit · Shift to pan · Ctrl to zoom · Scroll to zoom</small>
+    <div id="keyboardHelp" hidden>
+      <small>Shortcuts work while the viewport is focused. Shift + Tab returns to the toolbar.</small>
+      <div id="views3d" role="group" aria-label="Viewport shortcuts">
+        <button data-key="Numpad1">Front</button><button data-key="Numpad3">Right</button>
+        <button data-key="Numpad7">Top</button><button data-key="Numpad5">Perspective / Ortho</button>
+        <button data-key="NumpadDecimal">Frame selected</button><button data-key="Home">Frame all</button>
+      </div>
+    </div>
   </div>
   <div id="explorer" hidden>
     <details><summary>Resource identity</summary><p>Owner</p><code id="owner"></code><p>Type ID</p><code id="typeId"></code></details>

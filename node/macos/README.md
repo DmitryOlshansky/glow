@@ -1,11 +1,13 @@
 # Blender Screen on macOS
 
-This is a local experiment for [GPE-002](../../specs/GPE-002-distributed-screens.md).
+This is an experiment for [GPE-002](../../specs/GPE-002-distributed-screens.md).
 It uses an Apple Silicon Mac, Swift command line tools, Node.js 24 and the
 standard Blender installation in /Applications. Tested with Blender 5.3.1.
 Use macOS 14 or newer in a logged-in desktop session.
 
-## Run the browser demo
+For access from a second computer or other Glow nodes, follow the [network setup](NETWORK.md).
+
+## Run the local browser demo
 
 From the repository root, run
 
@@ -38,14 +40,78 @@ Use `npm run screen -- --view-only` to disable input at the provider.
 Both modes launch a fresh GUI with event simulation enabled, which disables
 ordinary local input in that Blender window. Leave its size and 3D workspace
 unchanged. Opening additional windows or changing the workspace can end
-the demo. Keyboard, audio and clipboard are unsupported.
+the demo. Audio and clipboard sharing are unsupported.
 
-ScreenCaptureKit captures only the launched window. The helper sends
-1100 × 700 JPEG frames at up to 15 fps over a private Unix socket.
+## Navigation and keyboard
+
+Choose **Take control** and keep the pointer over the Blender editor you
+want to operate. The green outline shows keyboard focus. Click the canvas
+to restore it. **Shift + Tab** moves focus back to the browser toolbar.
+Use **End session** to release control completely.
+
+| Action | Mouse or shortcut | Without a middle button or numpad |
+| --- | --- | --- |
+| Select | Left click | Turn off the active drag tool and click |
+| Orbit | Middle drag | Orbit + left drag |
+| Pan | Shift + middle drag | Pan + left drag |
+| Zoom | Wheel or Ctrl + middle drag | Zoom + left drag |
+| Front, right, top | Numpad 1, 3, 7 | Front, Right, Top |
+| Toggle projection | Numpad 5 | Perspective / Ortho |
+| Frame selection or scene | Numpad period or Home | Frame selected or Frame all |
+
+Click an active drag tool again to return to selection. View shortcuts are
+below the canvas. Try **Tab** for Edit Mode, **Shift + A** for the Add menu,
+**G**, **R** or **S** for transforms, and **Esc** to cancel. Shortcut
+behavior depends on Blender's active editor and mode.
+
+Shift, Control, Option and Command are forwarded when the browser delivers
+them. macOS and the browser can intercept shortcuts. Shift + Tab is reserved
+for keyboard navigation. Text input supports printable ASCII without IME,
+paste or key repeat. Avoid entering sensitive text into the remote window.
+
+## Adaptive streaming
+
+Leave **Quality** on **Auto** to adapt to the viewport and sustained
+latency, or choose a resolution during playback. Changes affect only
+the video stream. The Blender workspace and mouse coordinates stay fixed.
+
+| Video size | H.264 maximum fps | Inter-frame target |
+| --- | ---: | ---: |
+| 660 × 420 | 15 | 1.2 Mbps |
+| 880 × 560 | 24 | 2.8 Mbps |
+| 1100 × 700 | 30 | 5 Mbps |
+
+The line above the image shows actual resolution, drawn fps / cap, payload
+bitrate, RPC round trip, encoding and decoding time, and estimated p95 delay
+from encoding to canvas drawing. See the [timing definitions](../../docs/screen/README.md#adaptive-presentation-and-timing).
+**Intra** means the viewer detected sustained decoder buffering and switched
+to independent H.264 pictures at up to 15 fps. This trades bandwidth for
+lower delay. Reconnect to retry inter-frame delivery.
+
+## Video profiles
+
+ScreenCaptureKit captures only the launched window. The default profile
+uses VideoToolbox hardware H.264 at 1100 × 700, up to 30 fps. The terminal
+reports hardware encoder availability. The browser displays **H.264 /
+WebCodecs** after the first decoded picture. WebCodecs requests low latency
+and prefers hardware decoding. The browser decides how to decode.
+
+If the encoder cannot initialize, the browser lacks AVC support, or the
+decoder fails to start, the viewer can use **JPEG** at up to 15 fps.
+Run `npm run screen -- --jpeg` to force this profile for comparison.
+A decoder failure after playback starts ends the session. Use **Reconnect**
+to request a fresh keyframe.
+
+Only one AVC presentation can own the encoder's reference chain at a time.
+The native helper retains the latest capture and encodes on demand over a
+private Unix socket. The viewer pauses reads under decoder pressure.
+Idle capture can refresh once a second in inter-frame mode. New capture data wakes the
+encoder immediately when a request is waiting.
+
 The [Screen provider](../src/screen.js) streams chunks over Firefly.
 Blender's [timer](screen.py) translates normalized browser positions into
 bottom-left workspace pixels and posts events inside Blender. A single
-controller holds the input stream. Loss of focus releases pressed buttons,
+controller holds the input stream. Loss of focus releases held buttons and keys,
 and five seconds without input or heartbeat revokes control.
 
 ## Standalone pointer experiments

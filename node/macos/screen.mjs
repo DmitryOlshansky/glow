@@ -6,16 +6,37 @@ import {createInterface} from 'node:readline'
 import {fileURLToPath} from 'node:url'
 import {randomBytes} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
-import {start} from '../src/server.js'
+import {videoModes} from '../src/screen.js'
+import {start,serverIdentity} from '../src/server.js'
+import {networkOptions,screenKey} from './network.mjs'
 
 const here = path => fileURLToPath(new URL(path,import.meta.url))
 const helper = here('../.macos-build/Glow Capture.app')
-const viewOnly = process.argv[2] === '--view-only'
-if (process.argv.length > 3 || process.argv[2] && !viewOnly) throw Error('Expected --view-only or no arguments')
+const flags = process.argv.slice(2)
+if (flags.length === 1 && flags[0] === '--identity') {
+    console.log((await serverIdentity(screenKey(process.env))).id)
+    process.exit(0)
+}
+if (flags.length === 1 && flags[0] === '--enroll') {
+    const options = await networkOptions(process.env,{enroll:true})
+    const enrollment = await start(options)
+    console.log('Open '+enrollment.origin+'/#identity in the remote browser. Ctrl+C ends enrollment.')
+    const done = Promise.withResolvers()
+    for (const signal of ['SIGINT','SIGTERM']) process.once(signal,done.resolve)
+    await done.promise
+    await enrollment.close()
+    process.exit(0)
+}
+const network = flags.includes('--network')
+if (flags.some(flag=>!['--view-only','--jpeg','--network','--control'].includes(flag)) ||
+    (flags.includes('--control') && (!network || flags.includes('--view-only'))))
+    throw Error('Use --network [--control], --view-only or --jpeg. Run --identity or --enroll separately.')
+const viewOnly = network ? !flags.includes('--control') : flags.includes('--view-only')
+const options = network ? await networkOptions(process.env) : {}
 const folder = await mkdtemp('/private/tmp/glow-screen-')
 const stop = Promise.withResolvers()
 const sockets = [], listeners = []
-let blender, app, latest, input, exited, stopping = false
+let blender, app, input, exited, stopping = false
 function fail(error) {
     stop.resolve(error)
 }
@@ -34,12 +55,49 @@ async function listen(name,accept) {
     listener.on('error',fail)
 }
 const source = {
-    latest:()=>latest,
+
     send:viewOnly ? undefined : event => {
         if (!input || input.destroyed) return
         if (input.writableLength > 16384) return fail(Error('Input queue full'))
         input.write(JSON.stringify(event)+'\n')
     }
+}
+// One command at a time, even across a disconnect/reconnect. No prefetched
+// pictures or skipped references when a reader stops granting stream credit.
+async function videoSource(socket) {
+    const chunks = socket[Symbol.asyncIterator]()
+    let buffer = Buffer.alloc(0)
+    async function read(count) {
+        while (buffer.length < count) {
+            const {done,value} = await chunks.next()
+            if (done) throw Error('Capture stopped')
+            buffer = Buffer.concat([buffer,value])
+        }
+        const data = buffer.subarray(0,count)
+        buffer = buffer.subarray(count)
+        return data
+    }
+    const avc = (await read(1))[0] === 1 && !flags.includes('--jpeg')
+    let tail = Promise.resolve()
+    async function request(command) {
+        for (;;) {
+            if (socket.destroyed) throw Error('Video disconnected')
+            socket.write(Buffer.from([command]))
+            const size = (await read(4)).readUInt32BE()
+            if (!size) continue
+            if (size < 4 || size > 1048576) throw Error('Invalid frame length')
+            const encodeUs = (await read(4)).readUInt32BE()
+            return {data:await read(size),encodeUs}
+        }
+    }
+    return {avc,adaptive:true,picture(command,width=1100) {
+        const mode = videoModes.findIndex(m=>m.width === width)
+        const operation = 'JKD'.indexOf(command)
+        if (mode < 0 || operation < 0) throw Error('Unsupported picture request')
+        const result = tail.then(()=>request(mode*3+operation))
+        tail = result.then(()=>{},fail)
+        return result
+    }}
 }
 async function capture(arg) {
     const out = folder+'/out', err = folder+'/err'
@@ -64,18 +122,12 @@ async function launch() {
     })
     if (stopping) return
     await listen('video',socket=>{
-        let bytes = Buffer.alloc(0)
-        socket.on('data',data=>{
-            bytes = Buffer.concat([bytes,data])
-            while (bytes.length >= 4) {
-                const size = bytes.readUInt32BE()
-                if (size < 4 || size > 1048576) return socket.destroy(Error('Invalid frame length'))
-                if (bytes.length < size+4) break
-                latest = bytes.subarray(4,size+4)
-                bytes = bytes.subarray(size+4)
-                first.resolve()
-            }
-        })
+        videoSource(socket).then(async video=>{
+            Object.assign(source,video)
+            await source.picture(source.avc ? 'K' : 'J')
+            console.log(source.avc ? 'VideoToolbox hardware H.264 ready' : 'JPEG only')
+            first.resolve()
+        }).catch(fail)
     })
     if (stopping) return
     // Keep terminal SIGINT in Node. Blender exits through the input socket.
@@ -90,11 +142,20 @@ async function launch() {
     capture(String(blender.pid)).catch(fail)
     await first.promise
     if (stopping) return
-    const token = randomBytes(32).toString('hex')
-    app = await start({screen:{source,token}})
+    const screen = network ? {source,network:true,access:viewOnly ? 'view' : 'control',
+        activity:(id,action)=>console.log('Screen client',id,action)} :
+        {source,token:randomBytes(32).toString('hex')}
+    app = await start({...options,screen})
     if (stopping) return app.close()
-    console.log('Open the private '+(viewOnly?'view-only':'interactive')+' link in one browser tab:')
-    console.log(app.origin+'/#screen='+app.node.identity.id+'.'+token)
+    if (network) {
+        console.log('Blender Screen',app.origin,app.node.prefix,'NodeId',app.node.identity.id)
+        console.log('Browser',options.allowed,screen.access)
+        for (const peer of options.peers)
+            console.log('Peer',peer.id,viewOnly && peer.screenAccess ? 'view' : peer.screenAccess ?? 'discovery')
+    } else {
+        console.log('Open the private '+(viewOnly?'view-only':'interactive')+' link in one browser tab:')
+        console.log(app.origin+'/#screen='+app.node.identity.id+'.'+screen.token)
+    }
     console.log('Keep this terminal open. Ctrl+C ends the disposable Blender session.')
 }
 const startup = setTimeout(()=>fail(Error('Timed out waiting for Blender or first frame')),30000)
@@ -105,7 +166,7 @@ clearTimeout(startup)
 if (error) { console.error(error.message); process.exitCode = 1 }
 for (const server of listeners) server.close()
 for (const {socket} of sockets) socket.destroy()
-await app?.close()
+await app?.close().catch(error=>{ console.error(error.message); process.exitCode = 1 })
 if (blender && !await Promise.race([exited.then(()=>true),delay(3000,false,{ref:false})])) {
     blender.kill('SIGTERM')
     if (!await Promise.race([exited.then(()=>true),delay(2000,false,{ref:false})])) blender.kill('SIGKILL')

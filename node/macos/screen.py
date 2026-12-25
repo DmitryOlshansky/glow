@@ -13,8 +13,7 @@ channel.connect(str(folder / "input"))
 channel.setblocking(False)
 bpy.context.preferences.view.show_splash = False
 bpy.context.preferences.inputs.use_mouse_continuous = False
-cube = bpy.data.objects["Cube"]
-cube.select_set(False)
+bpy.data.objects["Cube"].select_set(False)
 buttons = ("LEFTMOUSE", "MIDDLEMOUSE", "RIGHTMOUSE")
 buffer = bytearray()
 started = time.monotonic()
@@ -58,7 +57,14 @@ def tick():
             if not (0 <= x < width and 0 <= y < height):
                 raise ValueError("Invalid pointer")
             def post(kind, value):
-                window.event_simulate(type=kind, value=value, x=x, y=y)
+                # Even an empty unicode argument is invalid on motion or release.
+                char = {"unicode": msg["text"]} if value == "PRESS" and msg.get("text") else {}
+                window.event_simulate(type=kind, value=value, x=x, y=y,
+                                      shift=msg["shift"], ctrl=msg["ctrl"], alt=msg["alt"],
+                                      oskey=msg["oskey"], **char)
+            if msg["tag"] == 5:
+                post(msg["kind"], "PRESS" if msg["down"] else "RELEASE")
+                continue
             post("MOUSEMOVE", "NOTHING")
             if msg["tag"] == 2:
                 post(buttons[msg["button"]], "PRESS" if msg["down"] else "RELEASE")
@@ -68,8 +74,11 @@ def tick():
         if now - last_report > 0.2:
             last_report = now
             view = area.spaces.active.region_3d
-            center = location_3d_to_region_2d(region, view, cube.location)
-            state = dict(width=width,height=height,selected=cube.select_get(),
+            cube = bpy.data.objects.get("Cube")
+            center = location_3d_to_region_2d(region, view, cube.location) if cube else None
+            state = dict(width=width,height=height,selected=bool(cube and cube.select_get()),
+                         mode=bpy.context.mode,projection=view.view_perspective,
+                         location=[round(n,3) for n in view.view_location],
                          distance=round(view.view_distance,3),rotation=[round(n,3) for n in view.view_rotation],
                          center=[round((region.x+center.x)/width,4),round(1-(region.y+center.y)/height,4)] if center else None)
             if state != last_state:

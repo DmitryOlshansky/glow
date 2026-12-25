@@ -3,30 +3,10 @@ import {methodExplorer} from '/methods.js'
 import {explorerSchema} from '/node/src/explorer.js'
 import {createNode} from '/node/src/core.js'
 import {browserLink,discovery} from '/node/src/browser.js'
-import {identity} from '/node/src/link.js'
+import {browserIdentity} from '/identity.js'
 
 const el = id => document.getElementById(id)
 let stopScreen, explorer, node, selected, links, pending
-
-async function browserIdentity() {
-    const db = await new Promise((resolve,reject) => {
-        const open = indexedDB.open('glow',1)
-        open.onupgradeneeded = () => open.result.createObjectStore('identity')
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => resolve(open.result)
-    })
-    const fresh = await identity()
-    const keys = await new Promise((resolve,reject) => {
-        const tx = db.transaction('identity','readwrite')
-        const store = tx.objectStore('identity')
-        const get = store.get('keys')
-        get.onsuccess = () => { if (!get.result) store.put(fresh.keys,'keys') }
-        tx.oncomplete = () => resolve(get.result ?? fresh.keys)
-        tx.onabort = () => reject(tx.error)
-    })
-    db.close()
-    return identity(keys)
-}
 
 function network() {
     const active = links.filter(c => c.state === 'active').length
@@ -132,6 +112,11 @@ function select(resource) {
     if (screen) {
         el('refresh').hidden = el('journal').hidden = true
         el('resume').onclick = () => select(resource)
+        const owner = links.find(c=>c.peer.id === resource.owner).peer
+        const remote = owner.origin !== location.origin || location.protocol === 'https:'
+        el('screenOwner').hidden = !remote
+        el('screenOwner').textContent = remote ? 'Host · '+owner.origin+' · '+owner.id.slice(0,12)+'…' : ''
+        el('screenOwner').title = owner.id
         stopScreen = screenView(node,resource)
     }
     if (resource?.type === 'Log[String]') run()
@@ -216,6 +201,26 @@ try {
     el('modules').textContent = 'Local · '+schema.files.slice(1).map(f => f.module).join(', ')
     const keys = await browserIdentity()
     el('browserId').textContent = keys.id
+    if (location.hash === '#identity') {
+        el('browserId').closest('details').open = true
+        el('status').textContent = 'Identity only'
+        el('name').textContent = 'Browser NodeId'
+        el('address').textContent = location.origin
+        el('type').textContent = 'Public key'
+        el('resources').textContent = 'Disconnected'
+        el('journal').hidden = el('toggle').hidden = el('refresh').hidden = true
+        const id = document.createElement('code')
+        id.textContent = keys.id
+        const message = document.createElement('p')
+        message.textContent = 'Verify this public key on the Blender host before authorizing this browser. Reload without #identity to connect.'
+        el('journal').before(message,id)
+    } else await connectBrowser(keys,schema)
+} catch (error) {
+    el('status').textContent = 'Unavailable'
+    el('notice').textContent = error.message
+}
+
+async function connectBrowser(keys,schema) {
     if (/^#screen=[a-f0-9]{64}\.[a-f0-9]{64}$/.test(location.hash)) {
         sessionStorage.setItem('glow.screen',location.hash.slice(8))
         history.replaceState(null,'',location.pathname)
@@ -258,7 +263,4 @@ try {
         links.forEach(c => c.enable(on))
     }
     links.forEach(c => c.enable(true))
-} catch (error) {
-    el('status').textContent = 'Unavailable'
-    el('notice').textContent = error.message
 }

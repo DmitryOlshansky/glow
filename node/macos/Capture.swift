@@ -44,27 +44,74 @@ final class Capture:NSObject, SCStreamOutput, SCStreamDelegate {
     let output:FileHandle
     let context = CIContext(options:[.cacheIntermediates:false])
     let color = CGColorSpace(name:CGColorSpace.sRGB)!
-    let busy = DispatchSemaphore(value:1)
+    let changed = NSCondition()
+    var latest:CVPixelBuffer?
+    var fresh = false
     init(_ output:FileHandle) { self.output = output }
     func stream(_ stream:SCStream,didStopWithError error:Error) { fail(error.localizedDescription) }
     func stream(_ stream:SCStream,didOutputSampleBuffer sample:CMSampleBuffer,of type:SCStreamOutputType) {
         guard type == .screen, sample.isValid,
               let info = (CMSampleBufferGetSampleAttachmentsArray(sample,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]])?.first,
               let raw = info[.status] as? Int, raw == SCFrameStatus.complete.rawValue,
-              let buffer = sample.imageBuffer, busy.wait(timeout:.now()) == .success else { return }
-        // Native decorations are above the workspace. Core Image starts at bottom left.
-        DispatchQueue.global(qos:.userInitiated).async { [self] in
-            defer { busy.signal() }
-            let image = CIImage(cvPixelBuffer:buffer).cropped(to:CGRect(x:0,y:0,width:1100,height:700))
-            guard let data = context.jpegRepresentation(of:image,colorSpace:color,
-                 options:[kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption:0.76]),
-                 data.count <= 1048576 else { fail("JPEG encoding failed") }
-            var size = UInt32(data.count).bigEndian
-            do {
+              let buffer = sample.imageBuffer else { return }
+        changed.lock()
+        latest = buffer
+        fresh = true
+        changed.signal()
+        changed.unlock()
+    }
+
+    // Retain just the latest capture. Never discard an encoded reference frame.
+    func serve() {
+        var encoder = Encoder(VideoMode.modes[2])
+        do {
+            try output.write(contentsOf:Data([encoder == nil ? 0 : 1]))
+            while let command = try output.read(upToCount:1)?.first {
+                // Each mode has three commands: JPEG, AVC IDR and AVC delta.
+                guard command < 9 else { fail("Invalid picture request") }
+                let mode = VideoMode.modes[Int(command/3)]
+                let operation = command%3
+                changed.lock()
+                let deadline = Date().addingTimeInterval(1)
+                while latest == nil || (!fresh && operation != 1) {
+                    if !changed.wait(until:deadline) { break }
+                }
+                guard let buffer = latest else {
+                    changed.unlock()
+                    try output.write(contentsOf:Data([0,0,0,0]))
+                    continue
+                }
+                fresh = false
+                changed.unlock()
+                let start = DispatchTime.now().uptimeNanoseconds
+                let data:Data = autoreleasepool {
+                    let image = mode.scaled(CIImage(cvPixelBuffer:buffer).cropped(to:CGRect(x:0,y:0,width:1100,height:700)))
+                    switch operation {
+                    case 0:
+                        guard let jpeg = context.jpegRepresentation(of:image,colorSpace:color,
+                            options:[kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption:0.76])
+                            else { fail("JPEG encoding failed") }
+                        return jpeg
+                    case 1,2:
+                        if encoder?.mode.width != mode.width {
+                            guard operation == 1 else { fail("Resolution change requires IDR") }
+                            encoder = nil
+                            encoder = Encoder(mode)
+                        }
+                        guard let encoder else { fail("Hardware AVC unavailable") }
+                        return encoder.encode(image,key:operation == 1)
+                    default: fail("Invalid picture request")
+                    }
+                }
+                guard data.count <= 1048576 else { fail("Frame too large") }
+                var elapsed = UInt32(clamping:(DispatchTime.now().uptimeNanoseconds-start)/1000).bigEndian
+                var size = UInt32(data.count).bigEndian
                 try output.write(contentsOf:Data(bytes:&size,count:4))
+                try output.write(contentsOf:Data(bytes:&elapsed,count:4))
                 try output.write(contentsOf:data)
-            } catch { exit(0) }
-        }
+            }
+        } catch { exit(0) }
+        exit(0)
     }
 }
 
@@ -95,11 +142,12 @@ final class Capture:NSObject, SCStreamOutput, SCStreamDelegate {
         config.ignoreShadowsSingleWindow = true
         config.capturesAudio = false
         config.queueDepth = 3
-        config.minimumFrameInterval = CMTime(value:1,timescale:15)
+        config.minimumFrameInterval = CMTime(value:1,timescale:30)
         let sink = Capture(output)
         let stream = SCStream(filter:filter,configuration:config,delegate:sink)
         try stream.addStreamOutput(sink,type:.screen,sampleHandlerQueue:DispatchQueue(label:"glow.capture"))
         try await stream.startCapture()
+        DispatchQueue.global(qos:.userInitiated).async { sink.serve() }
         print("Capturing Blender",window.windowID)
         fflush(stdout)
         while !app.isTerminated && CGPreflightScreenCaptureAccess() {
@@ -107,8 +155,6 @@ final class Capture:NSObject, SCStreamOutput, SCStreamDelegate {
             let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,window.windowID) as? [[String:Any]]
             guard let row = rows?.first, let rect = row[kCGWindowBounds as String] as? NSDictionary,
                   CGRect(dictionaryRepresentation:rect)?.size == window.frame.size else { break }
-            var pollfd = Darwin.pollfd(fd:output.fileDescriptor,events:Int16(POLLIN),revents:0)
-            if poll(&pollfd,1,0) != 0 { break }
         }
         try await stream.stopCapture()
         withExtendedLifetime(sink) {}

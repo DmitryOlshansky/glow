@@ -11,7 +11,8 @@
     "mesh": "node src/mesh.js",
     "blender:build": "sh macos/build.sh",
     "blender": "node macos/blender.mjs",
-    "screen": "sh macos/build-capture.sh && node macos/screen.mjs"
+    "screen": "sh macos/build-capture.sh && node macos/screen.mjs",
+    "screen:pair": "node macos/pair.mjs"
   },
   "dependencies": {
     "ws": "^8.23.4"

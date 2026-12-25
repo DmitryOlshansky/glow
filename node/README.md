@@ -5,6 +5,7 @@ and the [Firefly runtime](../firefly/). The shell discovers resources and their 
 nodes, invokes typed RPC methods and reads streamed results.
 
 On Apple Silicon, run `npm run screen` from this directory to [view and control a disposable Blender window](macos/README.md) in the browser shell.
+Run `npm run screen:pair -- <Mac-address>` for [browser pairing and TLS setup](macos/NETWORK.md).
 
 ## Try a persistent three-node mesh
 

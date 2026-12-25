@@ -84,6 +84,20 @@ pre.error{color:#99391b}
 #viewport{display:block;width:100%;height:auto;touch-action:none;background:#232626;border-radius:8px;margin:12px 0}
 .screenTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #screenStatus{margin-right:auto;font-size:14px;color:#397a60}
-#control,#orbit[aria-pressed=true]{background:#244c42;color:white}
-#orbit[aria-pressed=true]{outline:2px solid #9aca79}
-#screenCode{overflow-wrap:anywhere}
+#control,#navigation [aria-pressed=true]{background:#244c42;color:white}
+#navigation [aria-pressed=true]{outline:2px solid #9aca79}
+#screenOwner{overflow-wrap:anywhere;color:var(--muted);font-size:13px;margin:0 0 12px}
+#qualityLabel{font-size:13px;color:#456159}
+#quality{font:inherit;background:white;color:#244c42;border:1px solid #c9d4ce;border-radius:7px;padding:8px}
+#metrics{font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums;color:#4e625c;margin-top:8px}
+
+#navigation,#views3d{display:flex;flex-wrap:wrap;gap:4px}
+#navigation button,#views3d button{font-size:13px;padding:8px 10px}
+#views3d{margin-top:8px}
+#viewport:focus{outline:2px solid #639262;outline-offset:3px}
+#keyboardHelp small{display:block;margin-top:4px}
+#pairing{display:block;max-width:510px;margin:10vh auto;line-height:1.55}
+#pairing p{margin:18px 0;color:#435b52}
+#pairHost{overflow-wrap:anywhere}
+#pairCode:not([hidden]){display:block;text-align:center;padding:20px 8px;border-radius:12px;background:#e6eee2;font:600 clamp(26px,7vw,46px) ui-monospace,monospace;letter-spacing:.08em}
+#pairing a{color:#245e48;font-weight:600}

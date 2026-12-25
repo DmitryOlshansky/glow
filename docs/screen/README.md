@@ -4,12 +4,79 @@
 
 [Run the macOS demo](../../node/macos/README.md) with `cd node && npm run screen`.
 The [Screen IDL](../../firefly/screen.firefly) exposes GetInfo, Watch, Present,
-ConnectInput and EndPresentation through the existing Glow browser link.
-The shell discovers the resource and decodes JPEG frames into a canvas.
+Configure, Probe, ConnectInput and EndPresentation through the existing Glow browser link.
+The shell discovers the resource and renders WebCodecs video or JPEG on a canvas.
 On Blender 5.3.1 the browser selected the cube, rotated the viewport with
 an Orbit drag and zoomed from 18.388 to 15.323. Blender reported the changes
 and the browser displayed the updated image. Input uses Blender GUI event
-simulation. Generic Cocoa input and remote deployment remain open.
+simulation. [Network mode](../../node/macos/NETWORK.md) supports pinned
+browsers and direct Glow peers over TLS. Generic Cocoa input remains open.
+
+## Video profile contract
+
+The existing Screen IDL carries both profiles. GetInfo reports the preferred
+profile and maximum frame rate. A provider offering `glow.avc.annexb.v1`
+also accepts `glow.jpeg.v1` for fallback. Each Firefly frame carries a
+complete access unit split into ordered chunks of at most 56,000 bytes.
+Frame numbers start at 1. Timestamps are monotonic microseconds relative
+to the presentation, sampled at the provider after encoding.
+
+AVC uses H.264 Main level 3.1 (`avc1.4d001f`), four-byte Annex B start
+codes, inline SPS and PPS before IDRs, no frame reordering and a maximum
+keyframe interval of 30 frames. The largest inter-frame mode targets 5 Mbps. Every new
+presentation forces an IDR. The host serializes native picture requests
+and waits for Firefly writes before requesting another picture. This lets
+the helper skip superseded raw captures without losing encoded dependencies.
+The browser closes each decoded VideoFrame after drawing.
+
+## Adaptive presentation and timing
+
+GetInfo advertises the preferred profile's modes. Present establishes the
+maximum requested frame rate. Configure accepts a session UUID, exact
+advertised width and independent-frame flag. It returns the effective mode,
+including the frame rate cap. JPEG requires independent frames. Only the
+authenticated session owner may configure or probe an active presentation.
+Each chunk carries the mode used for that picture. An in-flight picture can
+finish at the previous size after Configure returns. AVC transitions begin
+with a new IDR. The logical workspace and input revision remain unchanged.
+Both ends need the updated Screen schema.
+
+Auto selects the smallest mode covering the canvas in device pixels, up to
+the source size. Once per second it checks RPC RTT, estimated delay and
+decoder time. Two pressured samples lower the ceiling by one step. Five
+healthy samples allow a one-step increase. Low fps alone never implies
+congestion. A decoder averaging over 90 ms for two samples triggers AVC
+independent frames for the remainder of the session, even with a manual
+resolution. This allows flushing WebCodecs after each frame and can consume
+more bandwidth. A bitrate of zero means no advertised target.
+
+Probe returns microseconds on the same presentation clock as VideoChunk.
+The browser estimates clock offset from the midpoint of the lowest RTT
+among the last ten probes. Each interval reports drawn fps, payload Mbps,
+latest RTT, average native scaling/encoding time and average time from
+assembled picture to canvas draw. Estimated p95 adds native encode duration
+to the clock-aligned delay from provider timestamp to draw. It excludes
+input dispatch, application rendering, capture wait, native socket transfer
+and physical display scanout. Asymmetric transport can bias this estimate.
+
+## Keyboard and navigation
+
+ScreenInfo advertises keyboard and pointer capabilities separately. The
+Blender demo enables both with the same exclusive ConnectInput lease and
+disables both in view-only mode. InputEvent adds KeyChange at tag 5.
+Each transition carries a physical KeyboardEvent.code, a down flag and
+a string that is empty except for printable ASCII on key presses. The
+provider validates transitions and maps allowed codes to Blender event
+names. Modifier state travels with each simulated native event. The last
+normalized pointer position determines which editor receives a shortcut.
+
+The canvas handles keyboard events only while focused and controlling.
+Mouse moves can coalesce between transitions. Key changes, buttons, wheel
+and focus changes share one sequence and geometry revision. On blur, input
+cancellation, timeout or disconnect the provider releases the held mouse
+button before releasing keys in reverse press order. Pan and Zoom synthesize
+Shift or Control around a middle drag. View buttons send numpad or Home
+events over the same stream. See the [control guide](../../node/macos/README.md#navigation-and-keyboard).
 
 ## Original design study
 
@@ -107,8 +174,7 @@ Use a dedicated shell view. The generic explorer does not handle nested
 endpoint results. ConnectInput returns a Writer so the current caller API
 can send reliable ordered events without exposing its stream session.
 This is a proposed binding for the draft, which passes a stream argument.
-Configure, keyboard, clipboard, audio and multi-window composition are out
-of scope. Use authenticated WSS and explicitly pinned clients. The current
+The initial study excluded Configure, keyboard, clipboard, audio and multi-window composition. Use authenticated WSS and explicitly pinned clients. The current
 plain loopback demo and first-client enrollment are insufficient for Screen.
 
 - Separate launch, discovery, Screen.View, Screen.Interact and end-session

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pair a browser · Glow</title>
+<link rel="stylesheet" href="/style.css">
+<body>
+<header><div class="brand">Glow <span>Screen pairing</span></div></header>
+<main id="pairing">
+  <div class="eyebrow">Blender Screen</div>
+  <h1>Pair this browser</h1>
+  <p id="pairHost"></p>
+  <p id="instructions" role="status">Requesting a pairing code…</p>
+  <output id="pairCode" hidden></output>
+  <p>The pairing window lasts five minutes. Blender stays closed until you start Screen on the Mac.</p>
+  <a href="/" target="_blank" rel="noopener" hidden>Open Screen after the host starts ↗</a>
+</main>
+<script type="module" src="/pair.js"></script>
+</body></html>
